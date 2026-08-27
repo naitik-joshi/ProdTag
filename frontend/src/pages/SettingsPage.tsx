@@ -4,15 +4,17 @@ import {Card} from '../components/Card';
 import {CollapsibleSection} from '../components/CollapsibleSection';
 import {PathList} from '../components/PathList';
 import {ToggleCard} from '../components/ToggleCard';
-import {AppConfig, AppDataPaths} from '../types/app';
+import {AgentPanel} from '../components/AgentPanel';
+import {AppConfig, AppDataPaths, ConfigSnapshot} from '../types/app';
 
 type SettingsPageProps = {
   config: AppConfig;
   paths: AppDataPaths | null;
   updateDraft: (patch: Partial<AppConfig>) => void;
+  onConfigUpdated: (snapshot: ConfigSnapshot) => void;
 };
 
-export function SettingsPage({config, paths, updateDraft}: SettingsPageProps) {
+export function SettingsPage({config, paths, updateDraft, onConfigUpdated}: SettingsPageProps) {
   return (
     <div className="space-y-6">
       <Card>
@@ -77,21 +79,10 @@ export function SettingsPage({config, paths, updateDraft}: SettingsPageProps) {
             </label>
           </RuntimeGroup>
 
-          <RuntimeGroup
-            title="Startup"
-            description="Helper startup is reserved for the background helper phase."
-          >
-            <div className="grid gap-4 md:grid-cols-3">
-              <ToggleCard
-                label="Start helper at login"
-                description="Reserved for the background helper startup setting."
-                checked={config.launchHelperAtStartup}
-                onChange={(launchHelperAtStartup) => updateDraft({launchHelperAtStartup})}
-              />
-            </div>
-          </RuntimeGroup>
         </div>
       </Card>
+
+      <AgentPanel onConfigUpdated={onConfigUpdated} />
 
       <CollapsibleSection
         action={<Badge>v{config.version}</Badge>}

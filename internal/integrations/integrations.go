@@ -1,6 +1,8 @@
 package integrations
 
 import (
+	"ProdTag/internal/agentipc"
+	"ProdTag/internal/agentmgr"
 	"ProdTag/internal/core"
 	"errors"
 	"fmt"
@@ -47,17 +49,18 @@ type IntegrationStatus struct {
 	Checks                []CheckResult `json:"checks"`
 }
 type DoctorResult struct {
-	OK                 bool                `json:"ok"`
-	Platform           string              `json:"platform"`
-	ConfigPath         string              `json:"configPath"`
-	MatcherCacheValid  bool                `json:"matcherCacheValid"`
-	RuleCount          int                 `json:"ruleCount"`
-	Listening          bool                `json:"listening"`
-	EventEngineEnabled bool                `json:"eventEngineEnabled"`
-	Muted              bool                `json:"muted"`
-	PlaybackEnabled    bool                `json:"playbackEnabled"`
-	Playback           core.PlaybackStatus `json:"playback"`
-	Integrations       []IntegrationStatus `json:"integrations"`
+	OK                 bool                 `json:"ok"`
+	Platform           string               `json:"platform"`
+	ConfigPath         string               `json:"configPath"`
+	MatcherCacheValid  bool                 `json:"matcherCacheValid"`
+	RuleCount          int                  `json:"ruleCount"`
+	Listening          bool                 `json:"listening"`
+	EventEngineEnabled bool                 `json:"eventEngineEnabled"`
+	Muted              bool                 `json:"muted"`
+	PlaybackEnabled    bool                 `json:"playbackEnabled"`
+	Playback           core.PlaybackStatus  `json:"playback"`
+	Integrations       []IntegrationStatus  `json:"integrations"`
+	Agent              agentipc.AgentStatus `json:"agent"`
 }
 
 func ListStatuses() ([]IntegrationStatus, error) {
@@ -93,16 +96,24 @@ func Doctor() (DoctorResult, error) {
 	}
 	_, cacheErr := core.ReadMatcherCache(snapshot.Paths.MatcherCacheFile)
 	playback := core.GetPlaybackStatus()
+	agentStatus, _ := agentmgr.Status()
 	ok := cacheErr == nil && playback.Supported
 	configuredRelevant := 0
 	for _, status := range statuses {
 		if status.PlatformRelevant && status.ProfileConfigured {
 			configuredRelevant++
-			if !status.HelperExecutable || !status.ScriptInstalled || status.ProfileState != "configured" { ok = false }
+			if !status.HelperExecutable || !status.ScriptInstalled || status.ProfileState != "configured" {
+				ok = false
+			}
 		}
 	}
-	if configuredRelevant == 0 { ok = false }
-	return DoctorResult{OK: ok, Platform: runtime.GOOS, ConfigPath: snapshot.Paths.ConfigFile, MatcherCacheValid: cacheErr == nil, RuleCount: len(snapshot.Config.Rules), Listening: snapshot.Config.Listening, EventEngineEnabled: snapshot.Config.EventEngineEnabled, Muted: snapshot.Config.Muted, PlaybackEnabled: snapshot.Config.PlaybackEnabled, Playback: playback, Integrations: statuses}, nil
+	if configuredRelevant == 0 {
+		ok = false
+	}
+	if snapshot.Config.LaunchAgentAtLogin && (!agentStatus.AgentInstalled || !agentStatus.LaunchAtLogin) {
+		ok = false
+	}
+	return DoctorResult{OK: ok, Platform: runtime.GOOS, ConfigPath: snapshot.Paths.ConfigFile, MatcherCacheValid: cacheErr == nil, RuleCount: len(snapshot.Config.Rules), Listening: snapshot.Config.Listening, EventEngineEnabled: snapshot.Config.EventEngineEnabled, Muted: snapshot.Config.Muted, PlaybackEnabled: snapshot.Config.PlaybackEnabled, Playback: playback, Integrations: statuses, Agent: agentStatus}, nil
 }
 func Install(shell string) (DoctorResult, error) {
 	paths, err := core.GetAppDataPaths()

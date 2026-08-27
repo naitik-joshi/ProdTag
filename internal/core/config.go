@@ -1,6 +1,7 @@
 package core
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,7 +11,7 @@ import (
 	"time"
 )
 
-const ConfigVersion = 3
+const ConfigVersion = 4
 
 func GetAppDataPaths() (AppDataPaths, error) { return appDataPaths(runtime.GOOS) }
 
@@ -33,14 +34,22 @@ func appDataPaths(goos string) (AppDataPaths, error) {
 		dataDir = filepath.Join(base, name)
 	}
 	helper := "prodtag-helper"
+	agent := "prodtag-agent"
 	if goos == "windows" {
 		helper += ".exe"
+		agent += ".exe"
+	}
+	agentEndpoint := filepath.Join(dataDir, "agent.sock")
+	if goos == "windows" {
+		suffix := fmt.Sprintf("%x", sha256.Sum256([]byte(configDir)))[:12]
+		agentEndpoint = `\\.\pipe\prodtag-agent-` + suffix
 	}
 	return AppDataPaths{
 		ConfigDir: configDir, DataDir: dataDir, ConfigFile: filepath.Join(configDir, "config.json"), MatcherCacheFile: filepath.Join(configDir, "matcher-cache.json"),
 		OriginalSoundsDir: filepath.Join(dataDir, "sounds", "originals"), ProcessedSoundsDir: filepath.Join(dataDir, "sounds", "processed"), LogsDir: filepath.Join(dataDir, "logs"),
 		BinDir: filepath.Join(dataDir, "bin"), IntegrationsDir: filepath.Join(dataDir, "integrations"), HelperBinary: filepath.Join(dataDir, "bin", helper),
 		ZshScript: filepath.Join(dataDir, "integrations", "prodtag.zsh"), BashScript: filepath.Join(dataDir, "integrations", "prodtag.bash"), PowerShellScript: filepath.Join(dataDir, "integrations", "prodtag.ps1"), RuntimeStateFile: filepath.Join(dataDir, "runtime-state.json"),
+		AgentBinary: filepath.Join(dataDir, "bin", agent), AgentEndpoint: agentEndpoint, AgentLockFile: filepath.Join(dataDir, "agent.lock"),
 	}, nil
 }
 
@@ -121,6 +130,9 @@ func NormalizeConfig(c AppConfig) AppConfig {
 	if original < 3 && c.PlaybackVolume == 0 {
 		c.PlaybackVolume = 100
 	}
+	if original < 4 {
+		c.LaunchAgentAtLogin = c.LaunchHelperAtStartup
+	}
 	c.Version = ConfigVersion
 	if c.PlaybackVolume < 0 {
 		c.PlaybackVolume = 0
@@ -134,6 +146,7 @@ func NormalizeConfig(c AppConfig) AppConfig {
 	if c.Playlists == nil {
 		c.Playlists = []PlaylistRecord{}
 	}
+	normalizeHotkeySettings(&c.Hotkeys)
 	if c.Rules == nil {
 		c.Rules = []RuleRecord{}
 	}

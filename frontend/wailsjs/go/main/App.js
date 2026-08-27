@@ -42,6 +42,10 @@ export function EvaluateEvent(arg1) {
   return window['go']['main']['App']['EvaluateEvent'](arg1);
 }
 
+export function GetAgentStatus() {
+  return window['go']['main']['App']['GetAgentStatus']();
+}
+
 export function GetPlaybackStatus() {
   return window['go']['main']['App']['GetPlaybackStatus']();
 }
@@ -64,6 +68,10 @@ export function ImportSoundPaths(arg1) {
 
 export function ImportSoundWithPicker() {
   return window['go']['main']['App']['ImportSoundWithPicker']();
+}
+
+export function InstallAgent() {
+  return window['go']['main']['App']['InstallAgent']();
 }
 
 export function InstallShellIntegration(arg1) {
@@ -94,6 +102,10 @@ export function LoadConfig() {
   return window['go']['main']['App']['LoadConfig']();
 }
 
+export function PingAgent() {
+  return window['go']['main']['App']['PingAgent']();
+}
+
 export function ProbeSoundDuration(arg1) {
   return window['go']['main']['App']['ProbeSoundDuration'](arg1);
 }
@@ -106,8 +118,16 @@ export function ProcessSounds(arg1) {
   return window['go']['main']['App']['ProcessSounds'](arg1);
 }
 
+export function ReloadAgentConfig() {
+  return window['go']['main']['App']['ReloadAgentConfig']();
+}
+
 export function RenameSound(arg1) {
   return window['go']['main']['App']['RenameSound'](arg1);
+}
+
+export function RestartAgent() {
+  return window['go']['main']['App']['RestartAgent']();
 }
 
 export function RunIntegrationDoctor() {
@@ -118,12 +138,40 @@ export function SaveConfig(arg1) {
   return window['go']['main']['App']['SaveConfig'](arg1);
 }
 
+export function SaveHotkeys(arg1) {
+  return window['go']['main']['App']['SaveHotkeys'](arg1);
+}
+
 export function SelectSoundFiles() {
   return window['go']['main']['App']['SelectSoundFiles']();
 }
 
+export function SetAgentLaunchAtLogin(arg1) {
+  return window['go']['main']['App']['SetAgentLaunchAtLogin'](arg1);
+}
+
+export function SetAgentListening(arg1) {
+  return window['go']['main']['App']['SetAgentListening'](arg1);
+}
+
+export function SetAgentMuted(arg1) {
+  return window['go']['main']['App']['SetAgentMuted'](arg1);
+}
+
 export function SimulateEvent(arg1) {
   return window['go']['main']['App']['SimulateEvent'](arg1);
+}
+
+export function StartAgent() {
+  return window['go']['main']['App']['StartAgent']();
+}
+
+export function StopAgent() {
+  return window['go']['main']['App']['StopAgent']();
+}
+
+export function StopAgentPlayback() {
+  return window['go']['main']['App']['StopAgentPlayback']();
 }
 
 export function StopPlayback() {

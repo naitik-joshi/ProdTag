@@ -4,6 +4,10 @@ type PlaybackStarter func(path string, stopPrevious bool, volume int) error
 type EventAppender func(RecentEventRecord) error
 
 func HandleTerminalEvent(config AppConfig, event TerminalEvent, start PlaybackStarter, appendEvent EventAppender) (RuleMatchResult, error) {
+	return HandleTerminalEventWithResolver(config, event, start, appendEvent, ResolveRuleTargetRuntime)
+}
+
+func HandleTerminalEventWithResolver(config AppConfig, event TerminalEvent, start PlaybackStarter, appendEvent EventAppender, resolve TargetResolver) (RuleMatchResult, error) {
 	event = NormalizeTerminalEvent(event)
 	if !config.EventEngineEnabled {
 		result := RuleMatchResult{EventEngineEnabled: false, PlaybackEnabled: config.PlaybackEnabled, Message: "Event engine is disabled", Event: event}
@@ -13,7 +17,7 @@ func HandleTerminalEvent(config AppConfig, event TerminalEvent, start PlaybackSt
 		result := RuleMatchResult{EventEngineEnabled: true, PlaybackEnabled: config.PlaybackEnabled && !config.Muted, Message: "Listening is paused", Event: event}
 		return recordResult(result, appendEvent)
 	}
-	result := EvaluateEvent(config, event)
+	result := EvaluateEventWithResolver(config, event, resolve)
 	result.EventEngineEnabled = true
 	result.PlaybackEnabled = config.PlaybackEnabled && !config.Muted
 	if result.Matched && result.Sound != nil && !result.MissingSound {

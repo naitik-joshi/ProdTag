@@ -96,10 +96,10 @@ function App() {
           {config && activePage === 'dashboard' && <DashboardPage config={config} paths={paths} />}
           {config && activePage === 'sounds' && <SoundsPage config={config} onConfigUpdated={handleConfigUpdated} />}
           {config && activePage === 'rules' && <RulesPage config={config} onConfigUpdated={handleConfigUpdated} />}
-          {config && activePage === 'hotkeys' && <HotkeysPage config={config} />}
+          {config && activePage === 'hotkeys' && <HotkeysPage config={config} onConfigUpdated={handleConfigUpdated} />}
           {config && activePage === 'integrations' && <IntegrationsPage config={config} />}
           {config && activePage === 'settings' && (
-            <SettingsPage config={config} paths={paths} updateDraft={updateDraft} />
+            <SettingsPage config={config} paths={paths} updateDraft={updateDraft} onConfigUpdated={handleConfigUpdated} />
           )}
         </div>
       </main>

@@ -15,6 +15,9 @@ type AppDataPaths struct {
 	BashScript         string `json:"bashScript"`
 	PowerShellScript   string `json:"powerShellScript"`
 	RuntimeStateFile   string `json:"runtimeStateFile"`
+	AgentBinary        string `json:"agentBinary"`
+	AgentEndpoint      string `json:"agentEndpoint"`
+	AgentLockFile      string `json:"agentLockFile"`
 }
 
 type ConfigSnapshot struct {
@@ -31,6 +34,7 @@ type AppConfig struct {
 	StopPreviousOnNewEvent bool                `json:"stopPreviousSoundOnNewEvent"`
 	LocalEventPort         int                 `json:"localEventPort,omitempty"`
 	LaunchHelperAtStartup  bool                `json:"launchHelperAtStartup"`
+	LaunchAgentAtLogin     bool                `json:"launchAgentAtLogin"`
 	Sounds                 []SoundRecord       `json:"sounds"`
 	Playlists              []PlaylistRecord    `json:"playlists"`
 	Rules                  []RuleRecord        `json:"rules"`
@@ -76,10 +80,16 @@ type RuleRecord struct {
 	Probability    int    `json:"probability,omitempty"`
 }
 type HotkeySettings struct {
-	StopAudio       string `json:"stopAudio"`
-	ToggleListening string `json:"toggleListening"`
-	ToggleMute      string `json:"toggleMute"`
-	OpenApp         string `json:"openApp"`
+	StopAudio       HotkeyBinding `json:"stopAudio"`
+	ToggleListening HotkeyBinding `json:"toggleListening"`
+	ToggleMute      HotkeyBinding `json:"toggleMute"`
+	OpenApp         HotkeyBinding `json:"openApp"`
+}
+type HotkeyBinding struct {
+	Enabled   bool     `json:"enabled"`
+	Modifiers []string `json:"modifiers"`
+	Key       string   `json:"key"`
+	Display   string   `json:"display"`
 }
 type IntegrationSettings struct {
 	Zsh        ShellIntegrationState `json:"zsh"`

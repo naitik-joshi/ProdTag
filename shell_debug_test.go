@@ -18,7 +18,7 @@ func TestZshDebugLogCreatedWhenCacheSkips(t *testing.T) {
 	cache := filepath.Join(dir, "matcher-cache.json")
 	config := filepath.Join(dir, "config.json")
 	log := filepath.Join(dir, "prodtag-zsh-debug.log")
-	cacheData := "{\n  \"version\": 3,\n  \"complete\": true,\n  \"enabledEventTypes\": []\n}\n"
+	cacheData := "{\n  \"version\": 4,\n  \"complete\": true,\n  \"enabledEventTypes\": []\n}\n"
 	if err := os.WriteFile(config, []byte("{}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}

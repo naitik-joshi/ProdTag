@@ -1,8 +1,10 @@
 package helpercli
 
 import (
+	"ProdTag/internal/agentipc"
 	"ProdTag/internal/core"
 	"ProdTag/internal/integrations"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -12,7 +14,9 @@ import (
 	"time"
 )
 
-const Version = "ProdTag helper Phase 4.5"
+const Version = "ProdTag helper Phase 5"
+
+var sendAgentRequest = agentipc.Send
 
 func Run(args []string, stdout, stderr io.Writer, starter core.PlaybackStarter) int {
 	if len(args) == 0 {
@@ -66,6 +70,20 @@ func emit(args []string, stdout, stderr io.Writer, starter core.PlaybackStarter)
 	if event.Timestamp == "" {
 		event.Timestamp = time.Now().UTC().Format(time.RFC3339Nano)
 	}
+	paths, pathErr := core.GetAppDataPaths()
+	if pathErr == nil {
+		request := agentipc.NewRequest("emit")
+		request.Event = event
+		response, ipcErr := sendAgentRequest(paths.AgentEndpoint, request, 2*time.Second)
+		if ipcErr == nil && response.Result != nil {
+			fmt.Fprintln(stdout, FormatEmitResult(*response.Result))
+			return 0
+		}
+		if ipcErr != nil && !errors.Is(ipcErr, agentipc.ErrUnavailable) {
+			fmt.Fprintf(stderr, "prodtag-helper agent request failed: %v\n", ipcErr)
+			return 1
+		}
+	}
 	snapshot, err := core.LoadConfigSnapshot()
 	if err != nil {
 		fmt.Fprintf(stderr, "prodtag-helper emit failed: %v\n", err)
@@ -96,6 +114,8 @@ func doctor(stdout, stderr io.Writer) int {
 	fmt.Fprintf(stdout, "muted: %t\n", result.Muted)
 	fmt.Fprintf(stdout, "playback enabled: %t\n", result.PlaybackEnabled)
 	fmt.Fprintf(stdout, "playback: %s (%s)\n", result.Playback.Method, result.Playback.Message)
+	fmt.Fprintf(stdout, "agent: running=%t installed=%t ipc=%t lock=%s pid=%d\n", result.Agent.Running, result.Agent.AgentInstalled, result.Agent.IPCReachable, result.Agent.LockState, result.Agent.PID)
+	fmt.Fprintf(stdout, "agent startup: %t; hotkeys: supported=%t (%s)\n", result.Agent.LaunchAtLogin, result.Agent.HotkeysSupported, result.Agent.HotkeysMessage)
 	if len(result.Playback.Alternatives) > 0 {
 		fmt.Fprintf(stdout, "playback alternatives: %s\n", strings.Join(result.Playback.Alternatives, ", "))
 	}

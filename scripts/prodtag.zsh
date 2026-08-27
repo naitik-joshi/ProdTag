@@ -62,7 +62,7 @@ _prodtag_cache_may_match() {
     _prodtag_cache_state="stale"; _prodtag_cache_reason="cache older than config; helper fallback"; return 0
   fi
   cache_text="$(<"$cache")" 2>/dev/null || { _prodtag_cache_state="invalid"; _prodtag_cache_reason="cache unreadable; helper fallback"; return 0; }
-  if [[ "$cache_text" != *'"version": 3'* || "$cache_text" != *'"complete": true'* || "$cache_text" != *'"enabledEventTypes"'* ]]; then
+  if [[ "$cache_text" != *'"version": 4'* || "$cache_text" != *'"complete": true'* || "$cache_text" != *'"enabledEventTypes"'* ]]; then
     _prodtag_cache_state="invalid"; _prodtag_cache_reason="cache validation failed; helper fallback"; return 0
   fi
   _prodtag_cache_state="valid"

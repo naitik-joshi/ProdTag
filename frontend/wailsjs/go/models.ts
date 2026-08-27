@@ -1,3 +1,96 @@
+export namespace agentipc {
+
+	export class HotkeyStatus {
+	    action: string;
+	    display: string;
+	    enabled: boolean;
+	    registered: boolean;
+	    error?: string;
+
+	    static createFrom(source: any = {}) {
+	        return new HotkeyStatus(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.action = source["action"];
+	        this.display = source["display"];
+	        this.enabled = source["enabled"];
+	        this.registered = source["registered"];
+	        this.error = source["error"];
+	    }
+	}
+	export class AgentStatus {
+	    supported: boolean;
+	    platform: string;
+	    ipcSupported: boolean;
+	    startupSupported: boolean;
+	    running: boolean;
+	    pid: number;
+	    lockState: string;
+	    endpoint: string;
+	    ipcReachable: boolean;
+	    startedAt?: string;
+	    listening: boolean;
+	    muted: boolean;
+	    configUpdatedAt?: string;
+	    hotkeysSupported: boolean;
+	    hotkeysMessage: string;
+	    hotkeys: HotkeyStatus[];
+	    launchAtLogin: boolean;
+	    agentInstalled: boolean;
+	    fallbackAvailable: boolean;
+	    playback: core.PlaybackStatus;
+
+	    static createFrom(source: any = {}) {
+	        return new AgentStatus(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.supported = source["supported"];
+	        this.platform = source["platform"];
+	        this.ipcSupported = source["ipcSupported"];
+	        this.startupSupported = source["startupSupported"];
+	        this.running = source["running"];
+	        this.pid = source["pid"];
+	        this.lockState = source["lockState"];
+	        this.endpoint = source["endpoint"];
+	        this.ipcReachable = source["ipcReachable"];
+	        this.startedAt = source["startedAt"];
+	        this.listening = source["listening"];
+	        this.muted = source["muted"];
+	        this.configUpdatedAt = source["configUpdatedAt"];
+	        this.hotkeysSupported = source["hotkeysSupported"];
+	        this.hotkeysMessage = source["hotkeysMessage"];
+	        this.hotkeys = this.convertValues(source["hotkeys"], HotkeyStatus);
+	        this.launchAtLogin = source["launchAtLogin"];
+	        this.agentInstalled = source["agentInstalled"];
+	        this.fallbackAvailable = source["fallbackAvailable"];
+	        this.playback = this.convertValues(source["playback"], core.PlaybackStatus);
+	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+
+}
+
 export namespace core {
 
 	export class ShellIntegrationState {
@@ -50,11 +143,29 @@ export namespace core {
 		    return a;
 		}
 	}
+	export class HotkeyBinding {
+	    enabled: boolean;
+	    modifiers: string[];
+	    key: string;
+	    display: string;
+
+	    static createFrom(source: any = {}) {
+	        return new HotkeyBinding(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.enabled = source["enabled"];
+	        this.modifiers = source["modifiers"];
+	        this.key = source["key"];
+	        this.display = source["display"];
+	    }
+	}
 	export class HotkeySettings {
-	    stopAudio: string;
-	    toggleListening: string;
-	    toggleMute: string;
-	    openApp: string;
+	    stopAudio: HotkeyBinding;
+	    toggleListening: HotkeyBinding;
+	    toggleMute: HotkeyBinding;
+	    openApp: HotkeyBinding;
 
 	    static createFrom(source: any = {}) {
 	        return new HotkeySettings(source);
@@ -62,11 +173,29 @@ export namespace core {
 
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.stopAudio = source["stopAudio"];
-	        this.toggleListening = source["toggleListening"];
-	        this.toggleMute = source["toggleMute"];
-	        this.openApp = source["openApp"];
+	        this.stopAudio = this.convertValues(source["stopAudio"], HotkeyBinding);
+	        this.toggleListening = this.convertValues(source["toggleListening"], HotkeyBinding);
+	        this.toggleMute = this.convertValues(source["toggleMute"], HotkeyBinding);
+	        this.openApp = this.convertValues(source["openApp"], HotkeyBinding);
 	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 	export class RuleRecord {
 	    id: string;
@@ -170,6 +299,7 @@ export namespace core {
 	    stopPreviousSoundOnNewEvent: boolean;
 	    localEventPort?: number;
 	    launchHelperAtStartup: boolean;
+	    launchAgentAtLogin: boolean;
 	    sounds: SoundRecord[];
 	    playlists: PlaylistRecord[];
 	    rules: RuleRecord[];
@@ -192,6 +322,7 @@ export namespace core {
 	        this.stopPreviousSoundOnNewEvent = source["stopPreviousSoundOnNewEvent"];
 	        this.localEventPort = source["localEventPort"];
 	        this.launchHelperAtStartup = source["launchHelperAtStartup"];
+	        this.launchAgentAtLogin = source["launchAgentAtLogin"];
 	        this.sounds = this.convertValues(source["sounds"], SoundRecord);
 	        this.playlists = this.convertValues(source["playlists"], PlaylistRecord);
 	        this.rules = this.convertValues(source["rules"], RuleRecord);
@@ -233,6 +364,9 @@ export namespace core {
 	    bashScript: string;
 	    powerShellScript: string;
 	    runtimeStateFile: string;
+	    agentBinary: string;
+	    agentEndpoint: string;
+	    agentLockFile: string;
 
 	    static createFrom(source: any = {}) {
 	        return new AppDataPaths(source);
@@ -254,6 +388,9 @@ export namespace core {
 	        this.bashScript = source["bashScript"];
 	        this.powerShellScript = source["powerShellScript"];
 	        this.runtimeStateFile = source["runtimeStateFile"];
+	        this.agentBinary = source["agentBinary"];
+	        this.agentEndpoint = source["agentEndpoint"];
+	        this.agentLockFile = source["agentLockFile"];
 	    }
 	}
 	export class ConfigSnapshot {
@@ -306,6 +443,7 @@ export namespace core {
 	        this.detail = source["detail"];
 	    }
 	}
+
 
 
 	export class PlaybackStatus {
@@ -603,6 +741,7 @@ export namespace integrations {
 	    playbackEnabled: boolean;
 	    playback: core.PlaybackStatus;
 	    integrations: IntegrationStatus[];
+	    agent: agentipc.AgentStatus;
 
 	    static createFrom(source: any = {}) {
 	        return new DoctorResult(source);
@@ -621,6 +760,7 @@ export namespace integrations {
 	        this.playbackEnabled = source["playbackEnabled"];
 	        this.playback = this.convertValues(source["playback"], core.PlaybackStatus);
 	        this.integrations = this.convertValues(source["integrations"], IntegrationStatus);
+	        this.agent = this.convertValues(source["agent"], agentipc.AgentStatus);
 	    }
 
 		convertValues(a: any, classs: any, asMap: boolean = false): any {

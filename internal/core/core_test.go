@@ -164,6 +164,22 @@ func TestResolveRuleTargetPlaylistSelection(t *testing.T) {
 	}
 }
 
+func TestRuntimeTargetSelectorKeepsPlaylistStateInMemory(t *testing.T) {
+	config := AppConfig{
+		Sounds: []SoundRecord{{ID: "one"}, {ID: "two"}},
+		Playlists: []PlaylistRecord{{
+			ID: "playlist", SoundIDs: []string{"one", "two"}, ShuffleEnabled: true, AvoidImmediateRepeat: true,
+		}},
+	}
+	rule := RuleRecord{TargetType: "playlist", TargetID: "playlist"}
+	selector := NewRuntimeTargetSelector(func(int) int { return 0 })
+	first, _ := selector.Resolve(config, rule)
+	second, _ := selector.Resolve(config, rule)
+	if first == nil || second == nil || first.ID == second.ID || selector.LastSound("playlist") != second.ID {
+		t.Fatalf("runtime selections = first:%+v second:%+v last:%q", first, second, selector.LastSound("playlist"))
+	}
+}
+
 func TestResolveRuleTargetPlaylistEdgeCases(t *testing.T) {
 	config := AppConfig{
 		Sounds: []SoundRecord{{ID: "only", Name: "Only"}},

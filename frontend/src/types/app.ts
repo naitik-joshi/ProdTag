@@ -105,6 +105,44 @@ export type PlaybackStatus = {
   suggestions: DependencySuggestion[];
 };
 
+export type HotkeyBinding = {
+  enabled: boolean;
+  modifiers: string[];
+  key: string;
+  display: string;
+};
+
+export type HotkeyRegistrationStatus = {
+  action: string;
+  display: string;
+  enabled: boolean;
+  registered: boolean;
+  error?: string;
+};
+
+export type AgentStatus = {
+  supported: boolean;
+  platform: string;
+  ipcSupported: boolean;
+  startupSupported: boolean;
+  running: boolean;
+  pid: number;
+  lockState: string;
+  endpoint: string;
+  ipcReachable: boolean;
+  startedAt?: string;
+  listening: boolean;
+  muted: boolean;
+  configUpdatedAt?: string;
+  hotkeysSupported: boolean;
+  hotkeysMessage: string;
+  hotkeys: HotkeyRegistrationStatus[];
+  launchAtLogin: boolean;
+  agentInstalled: boolean;
+  fallbackAvailable: boolean;
+  playback: PlaybackStatus;
+};
+
 export type DependencySuggestion = {platform: string; label: string; command?: string; detail: string};
 
 export type ShellIntegrationState = {
@@ -123,14 +161,15 @@ export type AppConfig = {
   stopPreviousSoundOnNewEvent: boolean;
   localEventPort?: number;
   launchHelperAtStartup: boolean;
+  launchAgentAtLogin: boolean;
   sounds: SoundRecord[];
   playlists: PlaylistRecord[];
   rules: RuleRecord[];
   hotkeys: {
-    stopAudio: string;
-    toggleListening: string;
-    toggleMute: string;
-    openApp: string;
+    stopAudio: HotkeyBinding;
+    toggleListening: HotkeyBinding;
+    toggleMute: HotkeyBinding;
+    openApp: HotkeyBinding;
   };
   integrations: {
     zsh: ShellIntegrationState;
@@ -155,6 +194,9 @@ export type AppDataPaths = {
   bashScript: string;
   powerShellScript: string;
   runtimeStateFile: string;
+  agentBinary: string;
+  agentEndpoint: string;
+  agentLockFile: string;
 };
 
 export type CheckResult = {ok: boolean; label: string; detail: string; path?: string};
@@ -197,6 +239,7 @@ export type DoctorResult = {
   playbackEnabled: boolean;
   playback: PlaybackStatus;
   integrations: IntegrationStatus[];
+  agent: AgentStatus;
 };
 
 export type ConfigSnapshot = {

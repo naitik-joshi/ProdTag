@@ -6,11 +6,42 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 )
 
 type TargetResolver func(AppConfig, RuleRecord) (*SoundRecord, string)
 type RandomIndex func(int) int
+
+type RuntimeTargetSelector struct {
+	mu        sync.Mutex
+	lastSound map[string]string
+	random    RandomIndex
+}
+
+func NewRuntimeTargetSelector(random RandomIndex) *RuntimeTargetSelector {
+	if random == nil {
+		random = cryptoRandomIndex
+	}
+	return &RuntimeTargetSelector{lastSound: map[string]string{}, random: random}
+}
+
+func (selector *RuntimeTargetSelector) Resolve(config AppConfig, rule RuleRecord) (*SoundRecord, string) {
+	selector.mu.Lock()
+	defer selector.mu.Unlock()
+	last := selector.lastSound[rule.TargetID]
+	sound, message := resolveRuleTarget(config, rule, selector.random, last)
+	if sound != nil && normalizedTargetType(rule) == "playlist" {
+		selector.lastSound[rule.TargetID] = sound.ID
+	}
+	return sound, message
+}
+
+func (selector *RuntimeTargetSelector) LastSound(playlistID string) string {
+	selector.mu.Lock()
+	defer selector.mu.Unlock()
+	return selector.lastSound[playlistID]
+}
 
 func InferTerminalEventType(command string, exitCode *int) string {
 	command = strings.ToLower(strings.TrimSpace(command))

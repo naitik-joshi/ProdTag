@@ -1,7 +1,7 @@
 import {useEffect, useState} from 'react';
 import type {ReactNode} from 'react';
 import {Activity, CheckCircle2, Copy, Plug, RefreshCw, Square, Terminal, Trash2, XCircle} from 'lucide-react';
-import {GetPlaybackStatus, InstallShellIntegration, ListHandledEventLog, ListIntegrationStatuses, RunIntegrationDoctor, StopPlayback, UninstallShellIntegration} from '../../wailsjs/go/main/App';
+import {GetPlaybackStatus, InstallShellIntegration, ListHandledEventLog, ListIntegrationStatuses, RunIntegrationDoctor, StopAgentPlayback, UninstallShellIntegration} from '../../wailsjs/go/main/App';
 import {Badge} from '../components/Badge';
 import {Button} from '../components/Button';
 import {Card} from '../components/Card';
@@ -60,7 +60,7 @@ export function IntegrationsPage({config}: {config: AppConfig}) {
 
   async function stopPlayback() {
     setBusyAction('stop');
-    try { setPlayback(await StopPlayback() as PlaybackStatus); }
+    try { const status = await StopAgentPlayback(); setPlayback(status.playback as PlaybackStatus); }
     finally { setBusyAction(null); }
   }
 
@@ -102,7 +102,7 @@ export function IntegrationsPage({config}: {config: AppConfig}) {
         {!!playback?.suggestions?.length && !playback.supported && <div className="mt-3 grid gap-2">{playback.suggestions.map((suggestion) => <SetupCommand command={suggestion.command || suggestion.detail} copied={copied === `dependency-${suggestion.platform}`} key={`${suggestion.platform}-${suggestion.label}`} label={`${suggestion.platform}: ${suggestion.label}`} onCopy={() => copyCommand(`dependency-${suggestion.platform}`, suggestion.command)} />)}</div>}
       </Card>
 
-      {doctor && <CollapsibleSection action={<Badge tone={doctor.ok ? 'green' : 'amber'}>{doctor.ok ? 'Healthy' : 'Review'}</Badge>} description="Runtime settings, matcher cache, playback, shell profiles, and installed assets." title="Doctor summary"><div className="grid gap-2 md:grid-cols-2"><DoctorLine label="Matcher cache" ok={doctor.matcherCacheValid} value={doctor.matcherCacheValid ? 'Valid' : 'Invalid'} /><DoctorLine label="Rules" ok={doctor.ruleCount > 0} value={`${doctor.ruleCount} configured`} /><DoctorLine label="Listening / engine" ok={doctor.listening && doctor.eventEngineEnabled} value={`${doctor.listening ? 'Listening' : 'Paused'} / ${doctor.eventEngineEnabled ? 'enabled' : 'disabled'}`} /><DoctorLine label="Playback controls" ok={doctor.playbackEnabled && !doctor.muted} value={`${doctor.playbackEnabled ? 'Enabled' : 'Disabled'} / ${doctor.muted ? 'muted' : 'audible'}`} /></div></CollapsibleSection>}
+      {doctor && <CollapsibleSection action={<Badge tone={doctor.ok ? 'green' : 'amber'}>{doctor.ok ? 'Healthy' : 'Review'}</Badge>} description="Agent, matcher cache, playback, shell profiles, and installed assets." title="Doctor summary"><div className="grid gap-2 md:grid-cols-2"><DoctorLine label="Background agent" ok={doctor.agent.running} value={doctor.agent.running ? `Running / PID ${doctor.agent.pid}` : `${doctor.agent.agentInstalled ? 'Installed' : 'Not installed'} / helper fallback ready`} /><DoctorLine label="Matcher cache" ok={doctor.matcherCacheValid} value={doctor.matcherCacheValid ? 'Valid' : 'Invalid'} /><DoctorLine label="Rules" ok={doctor.ruleCount > 0} value={`${doctor.ruleCount} configured`} /><DoctorLine label="Listening / engine" ok={doctor.listening && doctor.eventEngineEnabled} value={`${doctor.listening ? 'Listening' : 'Paused'} / ${doctor.eventEngineEnabled ? 'enabled' : 'disabled'}`} /><DoctorLine label="Playback controls" ok={doctor.playbackEnabled && !doctor.muted} value={`${doctor.playbackEnabled ? 'Enabled' : 'Disabled'} / ${doctor.muted ? 'muted' : 'audible'}`} /></div></CollapsibleSection>}
 
       <CollapsibleSection action={<Badge>{recentEvents.length}</Badge>} description="The newest retained helper and in-app events." title="Recent handled events"><div className="grid gap-2">{recentEvents.length === 0 ? <p className="rounded-lg bg-neutral-50 px-3 py-2 text-sm text-neutral-500">No events handled yet.</p> : recentEvents.slice(0, 6).map((event) => <div className="rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2" key={event.id}><div className="flex items-center justify-between gap-2"><div className="min-w-0"><div className="text-sm font-semibold">{event.event.eventType}</div><div className="truncate text-xs text-neutral-500" title={event.event.command}>{event.event.command || 'No command'}</div></div><Badge tone={event.playbackError ? 'rose' : event.matched ? 'green' : 'neutral'}>{event.playbackError ? 'Error' : event.matched ? 'Matched' : 'No match'}</Badge></div></div>)}</div></CollapsibleSection>
     </div>

@@ -2,7 +2,7 @@
 
 ## Current Context
 
-ProdTag is a Wails v2 desktop app with a Go backend/helper direction and a React + Tailwind frontend. The agreed product shape is a local control center for developer terminal sound tags, with shell integrations and a small background helper planned later.
+ProdTag is a Wails v2 desktop app with a Go backend, React + Tailwind frontend, shell-facing helper, and persistent per-user background agent. The app is a local control center for developer terminal sound tags and remains useful when its desktop window is closed.
 
 ## Completed
 
@@ -132,6 +132,18 @@ ProdTag is a Wails v2 desktop app with a Go backend/helper direction and a React
   - Sounds now has compact Sounds/Playlists views, playlist CRUD and preview, multi-sound assignment, and modal editing; the rule modal explicitly selects a target type and target.
   - Added app-only playback volume from 0-100%. `afplay`, `paplay`, and `ffplay` apply it; PowerShell SoundPlayer and `aplay` continue at system volume and report that limitation.
   - The dynamic `All ready sounds` target is deferred because it needs a reserved target identifier and migration semantics; normal playlists provide the v1 behavior without duplicating IDs.
+- Phase 5: background agent, local IPC, hotkeys, and startup lifecycle.
+  - Added a standalone `prodtag-agent` that owns matching, playlist runtime state, playback, runtime controls, hotkey registration, and handled-event logging while the Wails UI is closed.
+  - Added local-only IPC using user-owned Unix sockets on macOS/Linux and a per-user Windows named pipe, with a versioned JSON protocol, size limits, short deadlines, and malformed-request handling.
+  - `prodtag-helper emit` is IPC-first and falls back to the existing direct path only when the agent cannot be reached, without duplicate playback or event logs.
+  - Added single-instance PID locking with stale-lock recovery, config mtime reload plus explicit app reload, and structured agent/IPC/capability status.
+  - Added explicit current-user start-at-login support through macOS LaunchAgents, Windows HKCU Run, and Linux XDG autostart.
+  - Added structured, unassigned-by-default global hotkeys for stop audio, toggle listening, mute/unmute, and optional app opening, with duplicate validation and registration errors.
+  - Settings now manages agent start/stop/restart and login startup; Hotkeys provides shortcut capture; Dashboard was simplified to compact product, agent, shell, rules, and sounds state.
+  - Config and matcher-cache version 4 adds agent startup and structured hotkey preferences; zsh, Bash, and PowerShell prefilters accept the same v4 cache semantics.
+  - Computer-use smoke testing covered Dashboard, Hotkeys, Integrations, and Settings; start/restart/stop status updates, shortcut-recorder cancel, doctor feedback, and UI-closed helper-to-agent events worked. A stopped-agent `hotkeys: null` rendering crash was found and fixed during this pass.
+  - Development observations: idle macOS agent at 0.0% CPU and about 35 MB RSS; warm IPC around 0.01 s, direct fallback below 0.01 s in the final run, and a first cold helper launch around 0.49 s.
+  - Final validation passed Go tests, frontend production build, helper/agent builds, shell syntax checks, Windows/Linux cross-compiles, and a complete signed macOS `wails build` package.
 
 ## Current UX Direction
 
@@ -149,9 +161,8 @@ ProdTag is a Wails v2 desktop app with a Go backend/helper direction and a React
 
 ## Next Up
 
-- Phase 5 rule presets and matching polish; background lifecycle, hotkeys, and startup remain Phase 6 work.
+- Phase 6 onboarding and release preparation, including rule presets, packaged agent assets, and native Windows/Linux QA.
 - Future UI backlog: first-run setup wizard, simpler post-onboarding Dashboard, compact/collapsible rule cards, and final cross-page visual consistency pass.
 - Consider the dynamic `All ready sounds` rule target only if presets cannot cover that workflow cleanly.
-- Release packaging must bundle prebuilt platform helpers and integration scripts; development installs still build/copy from the checkout.
-- Packaging note: the earlier Codex-side macOS `UTType` linker/package warning is considered resolved for now because the user manually ran `wails build` successfully and produced `build/bin/ProdTag.app`.
-- Codex-side `wails build` may still fail at the final macOS app compile step in this sandbox even after frontend and Go tests pass; prefer user-local manual build as the packaging truth for now.
+- Release packaging must bundle prebuilt platform helper/agent binaries and integration scripts; development installs still build/copy from the checkout.
+- Packaging note: the earlier macOS `UTType` linker/package warning is considered resolved for now; both the user's manual build and the Phase 5 validation produced `build/bin/ProdTag.app` successfully.

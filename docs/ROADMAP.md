@@ -54,8 +54,8 @@ Done when:
 Notes:
 
 - Phase 2 MVP intentionally keeps `processedPath` and `durationMs` empty until FFmpeg probing/normalization.
-- Preview currently uses UI-side audio from a backend data URL, not the future background helper.
-- Playlist/group assignment remains open.
+- Library preview uses UI-side audio from a backend data URL; event playback is owned by the agent when it is running.
+- Playlist/group assignment was completed in Phase 4.5.
 - Phase 2.1 enabled Wails file drop, added active drop feedback, custom delete confirmation, single/bulk delete, and toast/status feedback.
 - Phase 2.5 added FFmpeg/ffprobe detection, duration probing, manual per-sound normalization, Normalize all, processed WAV output, processed-file preview preference, and processed-file cleanup on delete.
 - Phase 2.5 kept normalization manual so missing FFmpeg does not block import, preview, rename, or delete.
@@ -86,7 +86,7 @@ Done when:
 Notes:
 
 - Rules are definitions only in Phase 3; real terminal detection, helper playback, shell hooks, and daemon behavior are intentionally deferred.
-- Playlist/group assignment remains open from Phase 2, so Phase 3 rules assign a single sound.
+- Phase 4.5 expanded Phase 3 rules from a single sound to explicit sound or playlist targets.
 - Phase 3.1 matcher priority is deterministic: enabled rules matching the event type are considered, exact/regex and command-specific rules outrank broad any rules, exit-code-specific rules get a small priority bump, and equal priority keeps first-created/config order.
 - Phase 3.1 recent simulated events are in memory only; persistent logging belongs to the helper/integration phase.
 
@@ -150,38 +150,53 @@ Notes:
 - A dynamic `All ready sounds` target is deferred; implementing it later should use a reserved dynamic target rather than persisted duplicate sound IDs.
 - Future UI backlog: first-run setup wizard, simpler Dashboard after onboarding, compact/collapsible rule cards, and a final cross-page consistency pass.
 
-## Phase 5 — Rule Presets and Matching Polish
+## Phase 5 — Background Agent, Hotkeys, and Startup
 
-Goal: Make command matching easier and safer after the helper path works.
+Status: Implemented; macOS runtime smoke-tested, with Windows/Linux native QA remaining.
 
-Tasks:
-
-- [ ] Add built-in presets for common Git, test, and build commands.
-- [ ] Add custom command rule templates.
-- [ ] Add rule test/matcher simulation with command and exit code input.
-- [ ] Support current-shell install and global install if still needed.
-
-Done when:
-
-- [ ] User can quickly create and verify common command rules without understanding matcher internals.
-
-## Phase 6 — Hotkeys and Startup
-
-Goal: Make ProdTag feel like a real background utility.
+Goal: Keep matching, playback, and runtime controls active while the desktop UI is closed.
 
 Tasks:
 
-- [ ] Add configurable global hotkeys.
-- [ ] Add stop-current-audio hotkey.
-- [ ] Add toggle-listening hotkey.
-- [ ] Add mute/unmute hotkey.
-- [ ] Add launch-helper-at-startup setting.
-- [ ] Add helper start/stop/restart buttons.
+- [x] Add a single-instance background agent executable.
+- [x] Add local Unix-socket and Windows named-pipe IPC.
+- [x] Make helper emit IPC-first with safe direct fallback.
+- [x] Reload agent config after app saves and external file changes.
+- [x] Keep playlist selection and playback state in the agent when running.
+- [x] Add global hotkey configuration, registration state, and recorder UI.
+- [x] Add current-user launch-at-login installation for macOS, Windows, and Linux.
+- [x] Add structured agent lifecycle/status Wails APIs and doctor checks.
+- [x] Add Settings lifecycle controls and a compact Dashboard state.
 
 Done when:
 
-- [ ] User can control ProdTag without opening the UI.
-- [ ] Helper can start automatically on login.
+- [x] Shell events continue through the agent while the Wails UI is closed, with helper fallback when the agent is unavailable.
+
+Notes:
+
+- macOS/Linux use a user-owned Unix socket; Windows uses a per-user named pipe. No HTTP or remote listener is added.
+- Config and matcher-cache version 4 stores agent startup and structured hotkey preferences; every supported shell prefilter uses the same cache version.
+- Hotkeys are unassigned by default. macOS may require Accessibility/Input Monitoring; pure Wayland sessions report global hotkeys unavailable without disabling the agent.
+- Development installation builds the agent from the checkout. Release packaging must bundle platform-specific agent binaries.
+- Native Windows/Linux playback, startup, IPC, and hotkey behavior still require real-machine QA.
+- macOS computer-use validation covered agent start/restart/stop, shortcut-recorder cancel, doctor feedback, Dashboard state, and a helper event while the Wails window was closed.
+
+## Phase 6 — Onboarding and Release Preparation
+
+Goal: Make ProdTag understandable and installable without development knowledge.
+
+Tasks:
+
+- [ ] Add first-run setup and permission guidance.
+- [ ] Add built-in rule presets for common Git, test, and build commands.
+- [ ] Bundle helper, agent, and shell assets in packaged releases.
+- [ ] Add final Dashboard and cross-page consistency pass.
+- [ ] Complete Windows and Linux runtime QA.
+- [ ] Add release installer/signing/notarization work where applicable.
+
+Done when:
+
+- [ ] A new user can install, configure, and verify ProdTag without a source checkout.
 
 ## Phase 7 — Packaging and Polish
 
