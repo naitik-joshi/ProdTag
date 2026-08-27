@@ -33,7 +33,7 @@ _prodtag_bash_cache_allows() {
   _prodtag_bash_cache_state=missing; _prodtag_bash_cache_reason="cache missing; helper fallback"
   [[ -r "$PRODTAG_MATCHER_CACHE" ]] || return 0
   if [[ -r "$PRODTAG_CONFIG" && "$PRODTAG_MATCHER_CACHE" -ot "$PRODTAG_CONFIG" ]]; then _prodtag_bash_cache_state=stale; _prodtag_bash_cache_reason="cache older than config; helper fallback"; return 0; fi
-  if ! grep -Fq '"version": 2' "$PRODTAG_MATCHER_CACHE" || ! grep -Fq '"complete": true' "$PRODTAG_MATCHER_CACHE" || ! grep -Fq '"enabledEventTypes"' "$PRODTAG_MATCHER_CACHE"; then _prodtag_bash_cache_state=invalid; _prodtag_bash_cache_reason="cache validation failed; helper fallback"; return 0; fi
+  if ! grep -Fq '"version": 3' "$PRODTAG_MATCHER_CACHE" || ! grep -Fq '"complete": true' "$PRODTAG_MATCHER_CACHE" || ! grep -Fq '"enabledEventTypes"' "$PRODTAG_MATCHER_CACHE"; then _prodtag_bash_cache_state=invalid; _prodtag_bash_cache_reason="cache validation failed; helper fallback"; return 0; fi
   _prodtag_bash_cache_state=valid
   if grep -Fq "\"$event_type\"" "$PRODTAG_MATCHER_CACHE"; then _prodtag_bash_cache_reason="enabled event type present; helper allowed"; return 0; fi
   _prodtag_bash_cache_reason="no enabled rule for event type; helper skipped"; return 1

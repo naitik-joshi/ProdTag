@@ -30,7 +30,7 @@ function Test-ProdTagCache([string]$EventType) {
     if (-not (Test-Path -LiteralPath $env:PRODTAG_MATCHER_CACHE)) { return $true }
     if ((Test-Path -LiteralPath $env:PRODTAG_CONFIG) -and ((Get-Item $env:PRODTAG_MATCHER_CACHE).LastWriteTimeUtc -lt (Get-Item $env:PRODTAG_CONFIG).LastWriteTimeUtc)) { $script:ProdTagCacheState='stale';$script:ProdTagCacheReason='cache older than config; helper fallback';return $true }
     try { $cache = Get-Content -Raw -LiteralPath $env:PRODTAG_MATCHER_CACHE | ConvertFrom-Json -ErrorAction Stop } catch { $script:ProdTagCacheState='invalid';$script:ProdTagCacheReason='cache validation failed; helper fallback';return $true }
-    if ($cache.version -ne 2 -or -not $cache.complete) { $script:ProdTagCacheState='invalid';$script:ProdTagCacheReason='cache version incomplete; helper fallback';return $true }
+    if ($cache.version -ne 3 -or -not $cache.complete) { $script:ProdTagCacheState='invalid';$script:ProdTagCacheReason='cache version incomplete; helper fallback';return $true }
     $script:ProdTagCacheState='valid'
     if ($cache.enabledEventTypes -contains $EventType) { $script:ProdTagCacheReason='enabled event type present; helper allowed';return $true }
     $script:ProdTagCacheReason='no enabled rule for event type; helper skipped';return $false

@@ -124,12 +124,20 @@ ProdTag is a Wails v2 desktop app with a Go backend/helper direction and a React
   - Added safe explicit install/uninstall and status/doctor support for zsh, Bash, and PowerShell profiles.
   - Integrations now shows platform-relevant shell cards, helper/script/profile state, per-shell actions, debug commands, playback alternatives, and dependency guidance.
   - Windows/Linux helper builds are compile-validated; playback and shell behavior still require real platform testing.
+- Phase 4.5: playlists, rule targets, and audio behavior completion.
+  - Added playlist records that reference existing sound IDs, with shuffle and avoid-immediate-repeat controls; sound deletion removes playlist references without deleting empty playlists.
+  - Rules now use `targetType` and `targetId` for sound or playlist targets while legacy `soundId` rules migrate safely to config version 3.
+  - The shared matcher resolves a concrete sound after matching, ignores missing playlist entries, prefers processed audio, and reports missing or empty targets without crashing.
+  - Playlist repeat state is kept in a small locked app-data `runtime-state.json` file so separate helper processes share the last selection without churning the main config.
+  - Sounds now has compact Sounds/Playlists views, playlist CRUD and preview, multi-sound assignment, and modal editing; the rule modal explicitly selects a target type and target.
+  - Added app-only playback volume from 0-100%. `afplay`, `paplay`, and `ffplay` apply it; PowerShell SoundPlayer and `aplay` continue at system volume and report that limitation.
+  - The dynamic `All ready sounds` target is deferred because it needs a reserved target identifier and migration semantics; normal playlists provide the v1 behavior without duplicating IDs.
 
 ## Current UX Direction
 
 - Keep the dark sidebar, warm off-white app background, soft white cards, rounded corners, subtle badges, and clean local-control-center feel.
 - Keep beginner-friendly copy in the UI.
-- Avoid building sound import, helper, playback, hotkeys, or shell integrations before their roadmap phases.
+- Preserve the compact local-control-center visual language as later runtime controls are added.
 
 ## Process Notes
 
@@ -143,7 +151,7 @@ ProdTag is a Wails v2 desktop app with a Go backend/helper direction and a React
 
 - Phase 5 rule presets and matching polish; background lifecycle, hotkeys, and startup remain Phase 6 work.
 - Future UI backlog: first-run setup wizard, simpler post-onboarding Dashboard, compact/collapsible rule cards, and final cross-page visual consistency pass.
-- Playlist/group assignment is still open from Phase 2 if it is needed before moving into helper playback.
+- Consider the dynamic `All ready sounds` rule target only if presets cannot cover that workflow cleanly.
 - Release packaging must bundle prebuilt platform helpers and integration scripts; development installs still build/copy from the checkout.
 - Packaging note: the earlier Codex-side macOS `UTType` linker/package warning is considered resolved for now because the user manually ran `wails build` successfully and produced `build/bin/ProdTag.app`.
 - Codex-side `wails build` may still fail at the final macOS app compile step in this sandbox even after frontend and Go tests pass; prefer user-local manual build as the packaging truth for now.

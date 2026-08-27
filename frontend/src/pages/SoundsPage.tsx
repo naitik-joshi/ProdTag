@@ -4,6 +4,7 @@ import {
   Clock3,
   Download,
   FileAudio,
+  ListMusic,
   MoreHorizontal,
   Pencil,
   Play,
@@ -38,6 +39,7 @@ import {ProgressBar} from '../components/ProgressBar';
 import {Toast, ToastState} from '../components/Toast';
 import {AppConfig, AudioToolsStatus, ConfigSnapshot, SoundRecord} from '../types/app';
 import {classNames} from '../utils/classNames';
+import {AddToPlaylistDialog, PlaylistPanel} from './PlaylistPanel';
 
 type SoundsPageProps = {
   config: AppConfig;
@@ -57,6 +59,7 @@ type ProgressState = {
 };
 
 export function SoundsPage({config, onConfigUpdated}: SoundsPageProps) {
+  const [libraryView, setLibraryView] = useState<'sounds' | 'playlists'>('sounds');
   const [toast, setToast] = useState<ToastState | null>(null);
   const [isImporting, setIsImporting] = useState(false);
   const [isDropActive, setIsDropActive] = useState(false);
@@ -73,6 +76,7 @@ export function SoundsPage({config, onConfigUpdated}: SoundsPageProps) {
   const [isBulkProcessing, setIsBulkProcessing] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const [isSavingRename, setIsSavingRename] = useState(false);
+  const [isAddToPlaylistOpen, setIsAddToPlaylistOpen] = useState(false);
   const dragDepth = useRef(0);
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
@@ -346,6 +350,7 @@ export function SoundsPage({config, onConfigUpdated}: SoundsPageProps) {
       stopPreview();
       const dataURL = await GetSoundPreviewDataURL(sound.id);
       const audio = new Audio(dataURL);
+      audio.volume = Math.max(0, Math.min(1, config.playbackVolume / 100));
       audioRef.current = audio;
       setPlayingId(sound.id);
       audio.addEventListener('ended', () => setPlayingId(null), {once: true});
@@ -386,13 +391,13 @@ export function SoundsPage({config, onConfigUpdated}: SoundsPageProps) {
       <Card>
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <h2 className="text-lg font-semibold">Sound library</h2>
+            <h2 className="text-lg font-semibold">Audio library</h2>
             <p className="mt-1 text-sm text-neutral-500">
-              Import short producer tags and keep local copies inside ProdTag.
+              Keep individual tags and reusable playlists in one local library.
             </p>
           </div>
           <div className="flex flex-wrap items-center justify-end gap-2">
-            {config.sounds.length > 0 && (
+            {libraryView === 'sounds' && config.sounds.length > 0 && (
               <Button
                 disabled={!canNormalize || isProcessing}
                 isLoading={isBulkProcessing}
@@ -403,15 +408,18 @@ export function SoundsPage({config, onConfigUpdated}: SoundsPageProps) {
                 Normalize all
               </Button>
             )}
-            <Button disabled={isImporting} isLoading={isImporting} leftIcon={<Upload size={16} />} onClick={importFromPicker} variant="secondary">
-              {isImporting ? 'Importing...' : 'Import sound'}
-            </Button>
+            {libraryView === 'sounds' && <Button disabled={isImporting} isLoading={isImporting} leftIcon={<Upload size={16} />} onClick={importFromPicker} variant="secondary">{isImporting ? 'Importing...' : 'Import sound'}</Button>}
           </div>
         </div>
 
-        {toolsStatus && <AudioToolsPanel toolsStatus={toolsStatus} />}
+        <div className="mt-4 inline-flex rounded-lg border border-neutral-200 bg-neutral-100 p-1">
+          <button className={classNames('flex h-9 items-center gap-2 rounded-md px-3 text-sm font-semibold transition', libraryView === 'sounds' ? 'bg-white text-neutral-950 shadow-sm' : 'text-neutral-500 hover:text-neutral-800')} onClick={() => setLibraryView('sounds')} type="button"><FileAudio size={15} />Sounds</button>
+          <button className={classNames('flex h-9 items-center gap-2 rounded-md px-3 text-sm font-semibold transition', libraryView === 'playlists' ? 'bg-white text-neutral-950 shadow-sm' : 'text-neutral-500 hover:text-neutral-800')} onClick={() => setLibraryView('playlists')} type="button"><ListMusic size={15} />Playlists <span className="text-xs text-neutral-400">{config.playlists.length}</span></button>
+        </div>
 
-        <div
+        {libraryView === 'sounds' && toolsStatus && <AudioToolsPanel toolsStatus={toolsStatus} />}
+
+        {libraryView === 'sounds' && <div
           className={classNames('drop-zone mt-5', isDropActive && 'drop-zone-active')}
           onDragEnter={handleDragEnter}
           onDragLeave={handleDragLeave}
@@ -422,13 +430,13 @@ export function SoundsPage({config, onConfigUpdated}: SoundsPageProps) {
             {isDropActive ? 'Drop to copy into ProdTag' : 'Drag audio files here'}
           </div>
           <p className="mt-1 text-sm text-neutral-500">MP3, WAV, M4A, OGG, and FLAC are accepted.</p>
-        </div>
+        </div>}
 
-        {progress && <ProgressBar {...progress} />}
+        {libraryView === 'sounds' && progress && <ProgressBar {...progress} />}
         {toast && <Toast toast={toast} onDismiss={() => setToast(null)} />}
       </Card>
 
-      {config.sounds.length === 0 ? (
+      {libraryView === 'playlists' ? <PlaylistPanel config={config} onConfigUpdated={onConfigUpdated} /> : config.sounds.length === 0 ? (
         <Card>
           <EmptyState
             icon={<FileAudio size={20} />}
@@ -449,9 +457,10 @@ export function SoundsPage({config, onConfigUpdated}: SoundsPageProps) {
               Select all
             </label>
             {selectedCount > 0 && (
-              <Button onClick={requestBulkDelete} variant="danger">
-                Delete selected ({selectedCount})
-              </Button>
+              <div className="flex flex-wrap gap-2">
+                <Button disabled={config.playlists.length === 0} leftIcon={<ListMusic size={15} />} onClick={() => setIsAddToPlaylistOpen(true)} variant="secondary">Add to playlist</Button>
+                <Button onClick={requestBulkDelete} variant="danger">Delete selected ({selectedCount})</Button>
+              </div>
             )}
           </div>
 
@@ -494,6 +503,7 @@ export function SoundsPage({config, onConfigUpdated}: SoundsPageProps) {
           title="Delete from library?"
         />
       )}
+      {isAddToPlaylistOpen && <AddToPlaylistDialog config={config} onCancel={() => setIsAddToPlaylistOpen(false)} onConfigUpdated={(snapshot) => { onConfigUpdated(snapshot); setToast({message: 'Sounds added to playlist', tone: 'green'}); }} soundIds={selectedIds} />}
     </div>
   );
 }

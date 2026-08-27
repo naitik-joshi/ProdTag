@@ -65,6 +65,16 @@ export function SettingsPage({config, paths, updateDraft}: SettingsPageProps) {
                 onChange={(stopPreviousSoundOnNewEvent) => updateDraft({stopPreviousSoundOnNewEvent})}
               />
             </div>
+            <label className="mt-4 block rounded-lg border border-neutral-200 bg-white px-4 py-3">
+              <div className="flex items-center justify-between gap-4">
+                <div>
+                  <div className="text-sm font-semibold text-neutral-800">ProdTag volume</div>
+                  <p className="mt-1 text-xs text-neutral-500">App playback only. Normalization still controls source consistency.</p>
+                </div>
+                <Badge tone="green">{config.playbackVolume}%</Badge>
+              </div>
+              <input aria-label="ProdTag playback volume" className="mt-3 w-full accent-neutral-950" max="100" min="0" onChange={(event) => updateDraft({playbackVolume: Number(event.target.value)})} step="1" type="range" value={config.playbackVolume} />
+            </label>
           </RuntimeGroup>
 
           <RuntimeGroup

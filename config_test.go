@@ -524,6 +524,32 @@ func TestHandleTerminalEventStartsPlaybackOnMatch(t *testing.T) {
 	}
 }
 
+func TestHandleTerminalEventPassesAppVolume(t *testing.T) {
+	isolateUserDirs(t)
+	app := NewApp()
+	sound := importTestSound(t, "volume.wav")
+	createTestRule(t, app, RuleRequest{Name: "Volume", Enabled: true, EventType: "command_success", SoundID: sound.ID})
+	snapshot, err := LoadConfigSnapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot.Config.PlaybackVolume = 42
+	if _, err := app.SaveConfig(snapshot.Config); err != nil {
+		t.Fatal(err)
+	}
+
+	original := startPlayback
+	playedVolume := -1
+	startPlayback = func(_ string, _ bool, volume int) error { playedVolume = volume; return nil }
+	defer func() { startPlayback = original }()
+	if _, err := app.HandleTerminalEvent(TerminalEvent{EventType: "command_success"}); err != nil {
+		t.Fatal(err)
+	}
+	if playedVolume != 42 {
+		t.Fatalf("playback volume = %d, want 42", playedVolume)
+	}
+}
+
 func TestHandleTerminalEventNoMatch(t *testing.T) {
 	isolateUserDirs(t)
 	app := NewApp()
@@ -655,7 +681,7 @@ func stubPlayback(t *testing.T, start func(path string, stopPrevious bool) error
 
 	originalStart := startPlayback
 	originalStop := stopCurrentPlayback
-	startPlayback = start
+	startPlayback = func(path string, stopPrevious bool, volume int) error { return start(path, stopPrevious) }
 	stopCurrentPlayback = func() error { return nil }
 	return func() {
 		startPlayback = originalStart

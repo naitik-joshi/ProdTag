@@ -4,6 +4,7 @@ import {
   ClearRecentEvents,
   CreateRule,
   DeleteRule,
+  GetPlaylistPreviewDataURL,
   GetSoundPreviewDataURL,
   HandleTerminalEvent,
   ListRecentEvents,
@@ -20,7 +21,7 @@ import {CompactPath} from '../components/CompactPath';
 import {ConfirmDialog} from '../components/ConfirmDialog';
 import {EmptyState} from '../components/EmptyState';
 import {Toast, ToastState} from '../components/Toast';
-import {AppConfig, ConfigSnapshot, RecentEventRecord, RuleMatchResult, RuleRecord, SoundRecord} from '../types/app';
+import {AppConfig, ConfigSnapshot, PlaylistRecord, RecentEventRecord, RuleMatchResult, RuleRecord, SoundRecord} from '../types/app';
 
 type RulesPageProps = {
   config: AppConfig;
@@ -32,7 +33,8 @@ type RuleFormState = {
   name: string;
   enabled: boolean;
   eventType: string;
-  soundId: string;
+  targetType: 'sound' | 'playlist';
+  targetId: string;
   matchMode: string;
   commandPattern: string;
   exitCode: string;
@@ -51,7 +53,8 @@ const emptyForm: RuleFormState = {
   name: '',
   enabled: true,
   eventType: 'command_success',
-  soundId: '',
+  targetType: 'sound',
+  targetId: '',
   matchMode: 'any',
   commandPattern: '',
   exitCode: '',
@@ -103,9 +106,12 @@ export function RulesPage({config, onConfigUpdated}: RulesPageProps) {
   const soundsById = useMemo(() => {
     return new Map(config.sounds.map((sound) => [sound.id, sound]));
   }, [config.sounds]);
+  const playlistsById = useMemo(() => new Map(config.playlists.map((playlist) => [playlist.id, playlist])), [config.playlists]);
 
-  const selectedSound = form.soundId ? soundsById.get(form.soundId) ?? null : null;
-  const hasSounds = config.sounds.length > 0;
+  const selectedSound = form.targetType === 'sound' && form.targetId ? soundsById.get(form.targetId) ?? null : null;
+  const selectedPlaylist = form.targetType === 'playlist' && form.targetId ? playlistsById.get(form.targetId) ?? null : null;
+  const selectedTargetValid = Boolean(selectedSound || selectedPlaylist);
+  const hasTargets = config.sounds.length > 0 || config.playlists.length > 0;
   const enabledRules = config.rules.filter((rule) => rule.enabled).length;
 
   useEffect(() => {
@@ -135,12 +141,14 @@ export function RulesPage({config, onConfigUpdated}: RulesPageProps) {
   }
 
   function openEditForm(rule: RuleRecord) {
+    const targetType: 'sound' | 'playlist' = rule.targetType === 'playlist' ? 'playlist' : 'sound';
     setForm({
       id: rule.id,
       name: rule.name,
       enabled: rule.enabled,
       eventType: rule.eventType,
-      soundId: rule.soundId,
+      targetType,
+      targetId: rule.targetId || rule.soundId || '',
       matchMode: rule.matchMode ?? '',
       commandPattern: rule.commandPattern ?? '',
       exitCode: rule.exitCode === null || rule.exitCode === undefined ? '' : String(rule.exitCode),
@@ -154,7 +162,7 @@ export function RulesPage({config, onConfigUpdated}: RulesPageProps) {
   }
 
   async function saveRule() {
-    const validation = validateForm(form, hasSounds);
+    const validation = validateForm(form, hasTargets, selectedTargetValid);
     if (validation) {
       setToast({message: validation, tone: 'rose'});
       return;
@@ -165,7 +173,9 @@ export function RulesPage({config, onConfigUpdated}: RulesPageProps) {
       name: form.name.trim(),
       enabled: form.enabled,
       eventType: form.eventType,
-      soundId: form.soundId,
+      soundId: form.targetType === 'sound' ? form.targetId : '',
+      targetType: form.targetType,
+      targetId: form.targetId,
       matchMode: form.matchMode,
       commandPattern: form.commandPattern.trim(),
       exitCode: form.exitCode.trim() === '' ? undefined : Number(form.exitCode),
@@ -221,6 +231,7 @@ export function RulesPage({config, onConfigUpdated}: RulesPageProps) {
       stopPreview();
       const dataURL = await TestRuleSound(rule.id);
       const audio = new Audio(dataURL);
+      audio.volume = Math.max(0, Math.min(1, config.playbackVolume / 100));
       audioRef.current = audio;
       audio.addEventListener('ended', () => setTestingRuleId(null), {once: true});
       await audio.play();
@@ -231,16 +242,19 @@ export function RulesPage({config, onConfigUpdated}: RulesPageProps) {
   }
 
   async function playSelectedSound() {
-    if (!selectedSound) {
-      setToast({message: 'Choose a sound before testing playback', tone: 'rose'});
+    if (!selectedTargetValid) {
+      setToast({message: `Choose a ${form.targetType} before testing playback`, tone: 'rose'});
       return;
     }
 
     setTestingRuleId('form');
     try {
       stopPreview();
-      const dataURL = await GetSoundPreviewDataURL(selectedSound.id);
+      const dataURL = form.targetType === 'playlist'
+        ? await GetPlaylistPreviewDataURL(form.targetId)
+        : await GetSoundPreviewDataURL(form.targetId);
       const audio = new Audio(dataURL);
+      audio.volume = Math.max(0, Math.min(1, config.playbackVolume / 100));
       audioRef.current = audio;
       audio.addEventListener('ended', () => setTestingRuleId(null), {once: true});
       await audio.play();
@@ -319,6 +333,7 @@ export function RulesPage({config, onConfigUpdated}: RulesPageProps) {
       stopPreview();
       const dataURL = await GetSoundPreviewDataURL(simulationResult.sound.id);
       const audio = new Audio(dataURL);
+      audio.volume = Math.max(0, Math.min(1, config.playbackVolume / 100));
       audioRef.current = audio;
       audio.addEventListener('ended', () => setTestingRuleId(null), {once: true});
       await audio.play();
@@ -346,7 +361,7 @@ export function RulesPage({config, onConfigUpdated}: RulesPageProps) {
               Map future terminal events to sounds. Shell detection arrives in a later phase.
             </p>
           </div>
-          <Button disabled={!hasSounds} leftIcon={<Plus size={16} />} onClick={openCreateForm} variant="secondary">
+          <Button disabled={!hasTargets} leftIcon={<Plus size={16} />} onClick={openCreateForm} variant="secondary">
             New rule
           </Button>
         </div>
@@ -354,14 +369,14 @@ export function RulesPage({config, onConfigUpdated}: RulesPageProps) {
         <div className="mt-4 grid gap-3 md:grid-cols-3">
           <RuleStat label="Total rules" value={config.rules.length} />
           <RuleStat label="Enabled" value={enabledRules} />
-          <RuleStat label="Available sounds" value={config.sounds.length} />
+          <RuleStat label="Available targets" value={config.sounds.length + config.playlists.length} />
         </div>
 
-        {!hasSounds && (
+        {!hasTargets && (
           <EmptyState
             icon={<BellRing size={20} />}
-            title="Import sounds before creating rules"
-            body="Rules need a sound assignment. You can still view existing rules here if a sound is removed later."
+            title="Add audio before creating rules"
+            body="Rules need a sound or playlist target. Existing rules remain visible when their target is removed."
           />
         )}
 
@@ -382,7 +397,9 @@ export function RulesPage({config, onConfigUpdated}: RulesPageProps) {
             <RuleCard
               key={rule.id}
               rule={rule}
-              sound={soundsById.get(rule.soundId) ?? null}
+              sound={(rule.targetType ?? 'sound') === 'sound' ? soundsById.get(rule.targetId || rule.soundId || '') ?? null : null}
+              playlist={(rule.targetType ?? 'sound') === 'playlist' ? playlistsById.get(rule.targetId || '') ?? null : null}
+              playlistAvailableCount={(rule.targetType ?? 'sound') === 'playlist' ? (playlistsById.get(rule.targetId || '')?.soundIds.filter((id) => soundsById.has(id)).length ?? 0) : 0}
               isBusy={savingRuleId === rule.id}
               isTesting={testingRuleId === rule.id}
               onDelete={() => setConfirmRule(rule)}
@@ -416,6 +433,8 @@ export function RulesPage({config, onConfigUpdated}: RulesPageProps) {
       {isFormOpen && (
         <RuleEditorModal
           form={form}
+          playlists={config.playlists}
+          selectedPlaylist={selectedPlaylist}
           selectedSound={selectedSound}
           sounds={config.sounds}
           isSaving={savingRuleId === (form.id ?? 'new')}
@@ -444,7 +463,9 @@ export function RulesPage({config, onConfigUpdated}: RulesPageProps) {
 function RuleEditorModal(props: {
   form: RuleFormState;
   sounds: SoundRecord[];
+  playlists: PlaylistRecord[];
   selectedSound: SoundRecord | null;
+  selectedPlaylist: PlaylistRecord | null;
   isSaving: boolean;
   isTesting: boolean;
   onCancel: () => void;
@@ -469,12 +490,16 @@ function RuleForm({
   onChange,
   onSave,
   onTest,
+  playlists,
+  selectedPlaylist,
   selectedSound,
   sounds,
 }: {
   form: RuleFormState;
   sounds: SoundRecord[];
+  playlists: PlaylistRecord[];
   selectedSound: SoundRecord | null;
+  selectedPlaylist: PlaylistRecord | null;
   isSaving: boolean;
   isTesting: boolean;
   onCancel: () => void;
@@ -487,7 +512,7 @@ function RuleForm({
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0 flex-1">
           <h2 className="text-lg font-semibold">{form.id ? 'Edit rule' : 'Create rule'}</h2>
-          <p className="mt-1 text-sm text-neutral-500">Choose the event and the sound ProdTag should play later.</p>
+          <p className="mt-1 text-sm text-neutral-500">Choose the event and an audio target ProdTag should resolve at runtime.</p>
         </div>
         <Button leftIcon={<X size={16} />} onClick={onCancel} variant="ghost">
           Cancel
@@ -520,19 +545,25 @@ function RuleForm({
         </label>
 
         <label className="grid gap-2">
-          <span className="text-sm font-semibold text-neutral-700">Sound</span>
+          <span className="text-sm font-semibold text-neutral-700">Target type</span>
           <select
             className="rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm outline-none transition focus:border-neutral-950"
-            onChange={(event) => onChange({...form, soundId: event.target.value})}
-            value={form.soundId}
+            onChange={(event) => onChange({...form, targetType: event.target.value as 'sound' | 'playlist', targetId: ''})}
+            value={form.targetType}
           >
-            <option value="">Choose a sound</option>
-            {form.soundId && !selectedSound && (
-              <option value={form.soundId}>Missing sound ({form.soundId})</option>
-            )}
-            {sounds.map((sound) => (
-              <option key={sound.id} value={sound.id}>{sound.name}</option>
-            ))}
+            <option value="sound">Single sound</option>
+            <option value="playlist">Playlist</option>
+          </select>
+        </label>
+
+        <label className="grid gap-2">
+          <span className="text-sm font-semibold text-neutral-700">{form.targetType === 'playlist' ? 'Playlist' : 'Sound'}</span>
+          <select className="rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm outline-none transition focus:border-neutral-950" onChange={(event) => onChange({...form, targetId: event.target.value})} value={form.targetId}>
+            <option value="">Choose a {form.targetType}...</option>
+            {form.targetId && !selectedSound && !selectedPlaylist && <option value={form.targetId}>Missing {form.targetType} ({form.targetId})</option>}
+            {form.targetType === 'sound'
+              ? sounds.map((sound) => <option key={sound.id} value={sound.id}>{sound.name}</option>)
+              : playlists.map((playlist) => <option key={playlist.id} value={playlist.id}>{playlist.name}{playlist.soundIds.length === 0 ? ' (empty)' : ''}</option>)}
           </select>
         </label>
 
@@ -583,13 +614,13 @@ function RuleForm({
         <label className="text-sm font-semibold text-neutral-700" htmlFor="rule-enabled">Enable this rule</label>
       </div>
 
-      <SelectedSound missingSoundId={form.soundId && !selectedSound ? form.soundId : ''} sound={selectedSound} />
+      <SelectedTarget missing={Boolean(form.targetId && !selectedSound && !selectedPlaylist)} playlist={selectedPlaylist} sound={selectedSound} sounds={sounds} targetType={form.targetType} />
 
       <div className="mt-5 flex flex-wrap justify-end gap-2">
-        <Button disabled={!selectedSound} isLoading={isTesting} leftIcon={<Play size={16} />} onClick={onTest} variant="success">
-          Test sound
+        <Button disabled={!selectedSound && !selectedPlaylist} isLoading={isTesting} leftIcon={<Play size={16} />} onClick={onTest} variant="success">
+          Test target
         </Button>
-        <Button disabled={!selectedSound} isLoading={isSaving} leftIcon={<Save size={16} />} onClick={onSave}>
+        <Button disabled={!selectedSound && !selectedPlaylist} isLoading={isSaving} leftIcon={<Save size={16} />} onClick={onSave}>
           {form.id ? 'Save rule' : 'Create rule'}
         </Button>
       </div>
@@ -717,7 +748,7 @@ function EventSimulator({
                   <div className="text-sm font-semibold text-neutral-800">{eventLabel(event.event.eventType)}</div>
                   <div className="mt-1 truncate text-xs text-neutral-500">{event.event.command || 'No command'}{event.event.exitCode !== null && event.event.exitCode !== undefined ? ` - exit ${event.event.exitCode}` : ''}</div>
                 </div>
-                <Badge tone={event.matched ? event.missingSound ? 'rose' : 'green' : 'neutral'}>
+                <Badge tone={event.matched ? event.targetUnavailable || event.missingSound ? 'rose' : 'green' : 'neutral'}>
                   {event.matched ? event.ruleName || 'Matched' : 'No match'}
                 </Badge>
               </div>
@@ -768,15 +799,15 @@ function SimulationResult({
   }
 
   return (
-    <div className={result.missingSound ? 'mt-4 rounded-lg border border-rose-200 bg-rose-50 px-3 py-3' : 'mt-4 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-3'}>
+    <div className={result.targetUnavailable || result.missingSound ? 'mt-4 rounded-lg border border-rose-200 bg-rose-50 px-3 py-3' : 'mt-4 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-3'}>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2 text-sm font-semibold text-neutral-900">
-            {result.missingSound ? <XCircle size={16} /> : <CheckCircle2 size={16} />}
+            {result.targetUnavailable || result.missingSound ? <XCircle size={16} /> : <CheckCircle2 size={16} />}
             {result.rule?.name || 'Matched rule'}
           </div>
           <p className="mt-1 text-sm text-neutral-600">
-            {result.missingSound ? 'The matched rule points to a missing sound.' : `Sound: ${result.sound?.name || 'Unknown sound'}`}
+            {result.targetUnavailable || result.missingSound ? result.message : `Sound: ${result.sound?.name || 'Unknown sound'}`}
           </p>
           {(result.playbackStarted || result.playbackError || result.playbackAttempted) && (
             <p className="mt-1 text-sm text-neutral-600">
@@ -806,9 +837,13 @@ function RuleCard({
   onToggle,
   rule,
   sound,
+  playlist,
+  playlistAvailableCount,
 }: {
   rule: RuleRecord;
   sound: SoundRecord | null;
+  playlist: PlaylistRecord | null;
+  playlistAvailableCount: number;
   isBusy: boolean;
   isTesting: boolean;
   onDelete: () => void;
@@ -816,6 +851,10 @@ function RuleCard({
   onTest: () => void;
   onToggle: (enabled: boolean) => void;
 }) {
+  const targetType = rule.targetType ?? 'sound';
+  const targetAvailable = Boolean(sound || playlist);
+  const targetEmpty = Boolean(playlist && playlistAvailableCount === 0);
+  const targetName = sound?.name || playlist?.name || `Missing ${targetType}`;
   return (
     <Card className="p-4">
       <div className="flex flex-wrap items-start justify-between gap-4">
@@ -828,10 +867,11 @@ function RuleCard({
                 {rule.enabled ? 'Enabled' : 'Disabled'}
               </span>
             </Badge>
-            <Badge tone={sound ? 'neutral' : 'rose'}>{eventLabel(rule.eventType)}</Badge>
+            <Badge tone={targetAvailable && !targetEmpty ? 'neutral' : 'rose'}>{eventLabel(rule.eventType)}</Badge>
           </div>
           <div className="mt-2 flex flex-wrap items-center gap-2 text-sm text-neutral-500">
-            <span>{sound ? sound.name : 'Missing sound'}</span>
+            <span>{targetName}</span>
+            {playlist && <span>- playlist with {playlistAvailableCount} available sound{playlistAvailableCount === 1 ? '' : 's'}</span>}
             {sound && <span>- {sound.status}</span>}
             {rule.matchMode && <span>- {rule.matchMode}: {rule.commandPattern || 'No pattern yet'}</span>}
             {rule.exitCode !== null && rule.exitCode !== undefined && <span>- exit {rule.exitCode}</span>}
@@ -840,15 +880,17 @@ function RuleCard({
             <div className="mt-3">
               <CompactPath label="Assigned sound" path={sound.processedPath || sound.originalPath} tone={sound.processedPath ? 'green' : 'neutral'} />
             </div>
+          ) : playlist && !targetEmpty ? (
+            <p className="mt-3 rounded-lg bg-neutral-50 px-3 py-2 text-sm text-neutral-600">Runtime selection uses this playlist's shuffle and repeat settings.</p>
           ) : (
             <p className="mt-3 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">
-              This rule points to a sound that is no longer in the library.
+              {targetEmpty ? 'This playlist is empty. Add a sound before this rule can play.' : `This rule points to a ${targetType} that is no longer available.`}
             </p>
           )}
         </div>
 
         <div className="flex w-full shrink-0 flex-wrap justify-end gap-2 sm:w-[360px]">
-          <Button disabled={!sound} isLoading={isTesting} leftIcon={<Play size={15} />} onClick={onTest} variant="success">
+          <Button disabled={!targetAvailable || targetEmpty} isLoading={isTesting} leftIcon={<Play size={15} />} onClick={onTest} variant="success">
             Test
           </Button>
           <Button disabled={isBusy} leftIcon={<Edit3 size={15} />} onClick={onEdit} variant="ghost">
@@ -875,22 +917,29 @@ function RuleStat({label, value}: {label: string; value: number}) {
   );
 }
 
-function SelectedSound({missingSoundId, sound}: {sound: SoundRecord | null; missingSoundId?: string}) {
-  if (!sound) {
-    if (missingSoundId) {
+function SelectedTarget({missing, playlist, sound, sounds, targetType}: {missing: boolean; playlist: PlaylistRecord | null; sound: SoundRecord | null; sounds: SoundRecord[]; targetType: 'sound' | 'playlist'}) {
+  if (!sound && !playlist) {
+    if (missing) {
       return (
         <div className="mt-4 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-800">
-          The previously assigned sound is missing. Choose another sound before saving.
+          The previously assigned {targetType} is missing. Choose another target before saving.
         </div>
       );
     }
 
     return (
       <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
-        Choose a sound before saving this rule.
+        Choose a {targetType} before saving this rule.
       </div>
     );
   }
+
+  if (playlist) {
+    const available = playlist.soundIds.filter((id) => sounds.some((sound) => sound.id === id)).length;
+    return <div className="mt-4 rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-3"><div className="flex flex-wrap items-center justify-between gap-3"><div><div className="text-sm font-semibold text-neutral-800">{playlist.name}</div><div className="mt-1 text-xs text-neutral-500">Playlist - {available} available sound{available === 1 ? '' : 's'}</div></div><Badge tone={available ? 'green' : 'amber'}>{available ? 'Ready to select' : 'Empty'}</Badge></div></div>;
+  }
+
+  if (!sound) return null;
 
   return (
     <div className="mt-4 rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-3">
@@ -905,9 +954,9 @@ function SelectedSound({missingSoundId, sound}: {sound: SoundRecord | null; miss
   );
 }
 
-function validateForm(form: RuleFormState, hasSounds: boolean) {
-  if (!hasSounds) {
-    return 'Import a sound before creating a rule';
+function validateForm(form: RuleFormState, hasTargets: boolean, targetValid: boolean) {
+  if (!hasTargets) {
+    return 'Add a sound or playlist before creating a rule';
   }
   if (!form.name.trim()) {
     return 'Rule name is required';
@@ -915,8 +964,8 @@ function validateForm(form: RuleFormState, hasSounds: boolean) {
   if (!form.eventType) {
     return 'Event type is required';
   }
-  if (!form.soundId) {
-    return 'Choose a sound for this rule';
+  if (!form.targetId || !targetValid) {
+    return `Choose a valid ${form.targetType} for this rule`;
   }
   if (form.exitCode.trim() !== '' && Number.isNaN(Number(form.exitCode))) {
     return 'Exit code must be a number';

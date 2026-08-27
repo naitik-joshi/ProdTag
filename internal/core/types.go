@@ -14,6 +14,7 @@ type AppDataPaths struct {
 	ZshScript          string `json:"zshScript"`
 	BashScript         string `json:"bashScript"`
 	PowerShellScript   string `json:"powerShellScript"`
+	RuntimeStateFile   string `json:"runtimeStateFile"`
 }
 
 type ConfigSnapshot struct {
@@ -26,6 +27,7 @@ type AppConfig struct {
 	Muted                  bool                `json:"muted"`
 	EventEngineEnabled     bool                `json:"eventEngineEnabled"`
 	PlaybackEnabled        bool                `json:"playbackEnabled"`
+	PlaybackVolume         int                 `json:"playbackVolume"`
 	StopPreviousOnNewEvent bool                `json:"stopPreviousSoundOnNewEvent"`
 	LocalEventPort         int                 `json:"localEventPort,omitempty"`
 	LaunchHelperAtStartup  bool                `json:"launchHelperAtStartup"`
@@ -48,9 +50,13 @@ type SoundRecord struct {
 	Error         *string `json:"error"`
 }
 type PlaylistRecord struct {
-	ID       string   `json:"id"`
-	Name     string   `json:"name"`
-	SoundIDs []string `json:"soundIds"`
+	ID                   string   `json:"id"`
+	Name                 string   `json:"name"`
+	SoundIDs             []string `json:"soundIds"`
+	ShuffleEnabled       bool     `json:"shuffleEnabled"`
+	AvoidImmediateRepeat bool     `json:"avoidImmediateRepeat"`
+	CreatedAt            string   `json:"createdAt"`
+	UpdatedAt            string   `json:"updatedAt"`
 }
 type RuleRecord struct {
 	ID             string `json:"id"`
@@ -58,6 +64,8 @@ type RuleRecord struct {
 	Enabled        bool   `json:"enabled"`
 	EventType      string `json:"eventType"`
 	SoundID        string `json:"soundId"`
+	TargetType     string `json:"targetType"`
+	TargetID       string `json:"targetId"`
 	MatchMode      string `json:"matchMode,omitempty"`
 	CommandPattern string `json:"commandPattern,omitempty"`
 	ExitCode       *int   `json:"exitCode,omitempty"`
@@ -112,6 +120,7 @@ type RuleMatchResult struct {
 	Sound              *SoundRecord  `json:"sound,omitempty"`
 	SoundPath          string        `json:"soundPath,omitempty"`
 	MissingSound       bool          `json:"missingSound"`
+	TargetUnavailable  bool          `json:"targetUnavailable"`
 	PlaybackAttempted  bool          `json:"playbackAttempted"`
 	PlaybackStarted    bool          `json:"playbackStarted"`
 	PlaybackError      string        `json:"playbackError,omitempty"`
@@ -129,6 +138,7 @@ type RecentEventRecord struct {
 	SoundID            string        `json:"soundId,omitempty"`
 	SoundName          string        `json:"soundName,omitempty"`
 	MissingSound       bool          `json:"missingSound"`
+	TargetUnavailable  bool          `json:"targetUnavailable"`
 	PlaybackAttempted  bool          `json:"playbackAttempted"`
 	PlaybackStarted    bool          `json:"playbackStarted"`
 	PlaybackSkipped    bool          `json:"playbackSkipped"`
@@ -145,11 +155,13 @@ type DependencySuggestion struct {
 	Detail   string `json:"detail"`
 }
 type PlaybackStatus struct {
-	Supported    bool                   `json:"supported"`
-	Platform     string                 `json:"platform"`
-	Method       string                 `json:"method"`
-	Playing      bool                   `json:"playing"`
-	Message      string                 `json:"message"`
-	Alternatives []string               `json:"alternatives"`
-	Suggestions  []DependencySuggestion `json:"suggestions"`
+	Supported       bool                   `json:"supported"`
+	Platform        string                 `json:"platform"`
+	Method          string                 `json:"method"`
+	Playing         bool                   `json:"playing"`
+	Message         string                 `json:"message"`
+	Alternatives    []string               `json:"alternatives"`
+	Suggestions     []DependencySuggestion `json:"suggestions"`
+	VolumeSupported bool                   `json:"volumeSupported"`
+	VolumeMessage   string                 `json:"volumeMessage"`
 }

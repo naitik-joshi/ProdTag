@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -45,6 +46,21 @@ func TestLinuxPlaybackSelection(t *testing.T) {
 	choice = selectPlayback("linux", lookupWith())
 	if choice.Method != "" || len(choice.Suggestions) == 0 {
 		t.Fatalf("missing choice=%+v", choice)
+	}
+}
+
+func TestPlaybackVolumeArguments(t *testing.T) {
+	afplay := playbackCommand(playbackChoice{Method: "afplay", Executable: "/usr/bin/afplay"}, "/sound.wav", 42)
+	if got := strings.Join(afplay.Args, " "); !strings.Contains(got, "-v 0.42") {
+		t.Fatalf("afplay args = %q", got)
+	}
+	paplay := playbackCommand(playbackChoice{Method: "paplay", Executable: "/usr/bin/paplay"}, "/sound.wav", 50)
+	if got := strings.Join(paplay.Args, " "); !strings.Contains(got, "--volume=32768") {
+		t.Fatalf("paplay args = %q", got)
+	}
+	ffplay := playbackCommand(playbackChoice{Method: "ffplay", Executable: "/usr/bin/ffplay"}, "/sound.wav", 75)
+	if got := strings.Join(ffplay.Args, " "); !strings.Contains(got, "-volume 75") {
+		t.Fatalf("ffplay args = %q", got)
 	}
 }
 func lookupWith(names ...string) commandLookup {
@@ -106,6 +122,84 @@ func TestMatcherCacheInvalidFallbackRegenerates(t *testing.T) {
 	cache, err := ReadMatcherCache(snapshot.Paths.MatcherCacheFile)
 	if err != nil || !cache.Complete {
 		t.Fatalf("cache=%+v err=%v", cache, err)
+	}
+}
+
+func TestNormalizeConfigMigratesLegacySoundRule(t *testing.T) {
+	config := NormalizeConfig(AppConfig{
+		Version: 2,
+		Rules: []RuleRecord{{
+			ID: "rule-1", Name: "Legacy", Enabled: true, EventType: "command_success",
+			SoundID: "sound-1", MatchMode: "contains", CommandPattern: "go test",
+		}},
+	})
+
+	if config.Version != ConfigVersion || config.PlaybackVolume != 100 {
+		t.Fatalf("migration version/volume = %d/%d", config.Version, config.PlaybackVolume)
+	}
+	rule := config.Rules[0]
+	if rule.ID != "rule-1" || rule.TargetType != "sound" || rule.TargetID != "sound-1" || rule.CommandPattern != "go test" {
+		t.Fatalf("legacy rule was not preserved: %+v", rule)
+	}
+}
+
+func TestResolveRuleTargetPlaylistSelection(t *testing.T) {
+	config := AppConfig{
+		Sounds: []SoundRecord{{ID: "one", Name: "One"}, {ID: "two", Name: "Two"}, {ID: "three", Name: "Three"}},
+		Playlists: []PlaylistRecord{{
+			ID: "playlist", SoundIDs: []string{"one", "missing", "two", "three"},
+			ShuffleEnabled: true, AvoidImmediateRepeat: true,
+		}},
+	}
+	rule := RuleRecord{TargetType: "playlist", TargetID: "playlist"}
+
+	sound, message := ResolveRuleTarget(config, rule, func(limit int) int {
+		if limit != 2 {
+			t.Fatalf("candidate count = %d, want 2", limit)
+		}
+		return 0
+	}, "one")
+	if message != "" || sound == nil || sound.ID == "one" {
+		t.Fatalf("selection = %+v, message = %q", sound, message)
+	}
+}
+
+func TestResolveRuleTargetPlaylistEdgeCases(t *testing.T) {
+	config := AppConfig{
+		Sounds: []SoundRecord{{ID: "only", Name: "Only"}},
+		Playlists: []PlaylistRecord{
+			{ID: "single", SoundIDs: []string{"only"}, ShuffleEnabled: true, AvoidImmediateRepeat: true},
+			{ID: "empty", SoundIDs: []string{"missing"}},
+		},
+	}
+	index := func(int) int { return 0 }
+
+	sound, message := ResolveRuleTarget(config, RuleRecord{TargetType: "playlist", TargetID: "single"}, index, "only")
+	if sound == nil || sound.ID != "only" || message != "" {
+		t.Fatalf("one-item playlist = %+v, %q", sound, message)
+	}
+	sound, message = ResolveRuleTarget(config, RuleRecord{TargetType: "playlist", TargetID: "empty"}, index, "")
+	if sound != nil || message != "Matched rule, but assigned playlist has no available sounds" {
+		t.Fatalf("empty playlist = %+v, %q", sound, message)
+	}
+	sound, message = ResolveRuleTarget(config, RuleRecord{TargetType: "playlist", TargetID: "gone"}, index, "")
+	if sound != nil || message != "Matched rule, but assigned playlist is missing" {
+		t.Fatalf("missing playlist = %+v, %q", sound, message)
+	}
+}
+
+func TestEvaluateEventResolvesSoundAndPlaylistTargets(t *testing.T) {
+	processed := "/sounds/ready.wav"
+	config := AppConfig{
+		Sounds:    []SoundRecord{{ID: "sound", OriginalPath: "/sounds/original.wav", ProcessedPath: &processed}},
+		Playlists: []PlaylistRecord{{ID: "playlist", SoundIDs: []string{"sound"}}},
+		Rules:     []RuleRecord{{ID: "rule", Enabled: true, EventType: "test_success", TargetType: "playlist", TargetID: "playlist"}},
+	}
+	result := EvaluateEventWithResolver(config, TerminalEvent{EventType: "test_success"}, func(config AppConfig, rule RuleRecord) (*SoundRecord, string) {
+		return ResolveRuleTarget(config, rule, func(int) int { return 0 }, "")
+	})
+	if !result.Matched || result.Sound == nil || result.Sound.ID != "sound" || result.SoundPath != processed {
+		t.Fatalf("playlist event result = %+v", result)
 	}
 }
 func isolateDirs(t *testing.T) {

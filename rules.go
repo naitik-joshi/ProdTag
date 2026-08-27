@@ -1,6 +1,7 @@
 package main
 
 import (
+	"ProdTag/internal/core"
 	"errors"
 	"fmt"
 	"strings"
@@ -24,6 +25,8 @@ type RuleRequest struct {
 	Enabled        bool   `json:"enabled"`
 	EventType      string `json:"eventType"`
 	SoundID        string `json:"soundId"`
+	TargetType     string `json:"targetType"`
+	TargetID       string `json:"targetId"`
 	MatchMode      string `json:"matchMode"`
 	CommandPattern string `json:"commandPattern"`
 	ExitCode       *int   `json:"exitCode"`
@@ -40,7 +43,7 @@ func (a *App) CreateRule(request RuleRequest) (ConfigSnapshot, error) {
 	}
 
 	now := time.Now().UTC().Format(time.RFC3339)
-	rule, err := ruleFromRequest(request, snapshot.Config.Sounds, now, now)
+	rule, err := ruleFromRequest(request, snapshot.Config, now, now)
 	if err != nil {
 		return ConfigSnapshot{}, err
 	}
@@ -67,7 +70,7 @@ func (a *App) UpdateRule(request RuleRequest) (ConfigSnapshot, error) {
 	}
 
 	existing := snapshot.Config.Rules[index]
-	rule, err := ruleFromRequest(request, snapshot.Config.Sounds, existing.CreatedAt, time.Now().UTC().Format(time.RFC3339))
+	rule, err := ruleFromRequest(request, snapshot.Config, existing.CreatedAt, time.Now().UTC().Format(time.RFC3339))
 	if err != nil {
 		return ConfigSnapshot{}, err
 	}
@@ -118,14 +121,14 @@ func (a *App) TestRuleSound(id string) (string, error) {
 	if index == -1 {
 		return "", fmt.Errorf("rule %s not found", id)
 	}
-	if findSoundIndex(snapshot.Config.Sounds, snapshot.Config.Rules[index].SoundID) == -1 {
-		return "", errors.New("rule sound is missing")
+	sound, message := core.ResolveRuleTargetRuntime(snapshot.Config, snapshot.Config.Rules[index])
+	if sound == nil {
+		return "", errors.New(message)
 	}
-
-	return a.GetSoundPreviewDataURL(snapshot.Config.Rules[index].SoundID)
+	return a.GetSoundPreviewDataURL(sound.ID)
 }
 
-func ruleFromRequest(request RuleRequest, sounds []SoundRecord, createdAt string, updatedAt string) (RuleRecord, error) {
+func ruleFromRequest(request RuleRequest, config AppConfig, createdAt string, updatedAt string) (RuleRecord, error) {
 	name := strings.TrimSpace(request.Name)
 	if name == "" {
 		return RuleRecord{}, errors.New("rule name cannot be empty")
@@ -139,19 +142,37 @@ func ruleFromRequest(request RuleRequest, sounds []SoundRecord, createdAt string
 		return RuleRecord{}, fmt.Errorf("unsupported event type %s", eventType)
 	}
 
-	soundID := strings.TrimSpace(request.SoundID)
-	if soundID == "" {
-		return RuleRecord{}, errors.New("rule sound is required")
+	targetType := strings.TrimSpace(request.TargetType)
+	targetID := strings.TrimSpace(request.TargetID)
+	if targetType == "" && request.SoundID != "" {
+		targetType = "sound"
+		targetID = strings.TrimSpace(request.SoundID)
 	}
-	if findSoundIndex(sounds, soundID) == -1 {
-		return RuleRecord{}, fmt.Errorf("sound %s not found", soundID)
+	if targetType != "sound" && targetType != "playlist" {
+		return RuleRecord{}, errors.New("rule target type must be sound or playlist")
+	}
+	if targetID == "" {
+		return RuleRecord{}, errors.New("rule target is required")
+	}
+	if targetType == "sound" && findSoundIndex(config.Sounds, targetID) < 0 {
+		return RuleRecord{}, fmt.Errorf("sound %s not found", targetID)
+	}
+	if targetType == "playlist" && findPlaylistIndex(config.Playlists, targetID) < 0 {
+		return RuleRecord{}, fmt.Errorf("playlist %s not found", targetID)
 	}
 
 	return RuleRecord{
-		Name:           name,
-		Enabled:        request.Enabled,
-		EventType:      eventType,
-		SoundID:        soundID,
+		Name:      name,
+		Enabled:   request.Enabled,
+		EventType: eventType,
+		SoundID: func() string {
+			if targetType == "sound" {
+				return targetID
+			}
+			return ""
+		}(),
+		TargetType:     targetType,
+		TargetID:       targetID,
 		MatchMode:      strings.TrimSpace(request.MatchMode),
 		CommandPattern: strings.TrimSpace(request.CommandPattern),
 		ExitCode:       request.ExitCode,

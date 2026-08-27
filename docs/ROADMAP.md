@@ -92,7 +92,7 @@ Notes:
 
 ## Phase 4 — Helper + Shell Integration
 
-Status: Phase 4.4 cross-platform runtime foundation complete; real Windows/Linux runtime QA and packaged assets remain.
+Status: Phase 4.5 audio/rule domain completion implemented; real Windows/Linux runtime QA and packaged assets remain.
 
 Goal: Make rules react to real terminal commands without requiring the UI to stay open.
 
@@ -118,6 +118,11 @@ Tasks:
 - [x] Generate lightweight matcher cache for shell integrations.
 - [x] Add install/uninstall buttons in Integrations page.
 - [x] Add doctor checks for installed shell integrations.
+- [x] Add playlists that reference existing sounds, with shuffle and immediate-repeat avoidance.
+- [x] Migrate rules from direct `soundId` assignment to sound/playlist targets without breaking legacy configs.
+- [x] Resolve playlist targets in the shared matcher/helper path using lightweight cross-process runtime state.
+- [x] Add app-only playback volume with backend capability reporting.
+- [x] Add compact playlist management and target selection UI.
 
 Done when:
 
@@ -138,6 +143,11 @@ Notes:
 - Backend playback now selects `afplay` on macOS, PowerShell SoundPlayer on Windows, and `paplay`, `aplay`, or `ffplay` on Linux, with structured alternatives and install guidance.
 - Bash and PowerShell integrations now share cache semantics and safe explicit profile install/uninstall behavior with zsh. Real Windows/Linux runtime QA remains required.
 - Event logs use portable lock-file coordination and retain 500 complete records; malformed partial lines are ignored on read.
+- Phase 4.5 completes playlist-based audio rotation before background lifecycle work. Playlist references are cleaned when sounds are deleted, while deleted/empty targets remain visible and safely unavailable to rules.
+- Config version 3 migrates legacy sound rules to `targetType: sound` and `targetId` while preserving IDs, match settings, and timestamps.
+- Playlist selection state lives in app-data `runtime-state.json`, not the main config, so concurrent helper runs can avoid immediate repeats across processes.
+- ProdTag volume is supported by macOS `afplay` and Linux `paplay`/`ffplay`; Linux `aplay` and Windows PowerShell SoundPlayer use system volume and report the limitation through playback status.
+- A dynamic `All ready sounds` target is deferred; implementing it later should use a reserved dynamic target rather than persisted duplicate sound IDs.
 - Future UI backlog: first-run setup wizard, simpler Dashboard after onboarding, compact/collapsible rule cards, and a final cross-page consistency pass.
 
 ## Phase 5 — Rule Presets and Matching Polish

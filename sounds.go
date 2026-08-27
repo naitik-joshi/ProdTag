@@ -188,6 +188,18 @@ func (a *App) DeleteSounds(ids []string) (ConfigSnapshot, error) {
 	}
 
 	snapshot.Config.Sounds = nextSounds
+	for playlistIndex := range snapshot.Config.Playlists {
+		nextIDs := make([]string, 0, len(snapshot.Config.Playlists[playlistIndex].SoundIDs))
+		for _, soundID := range snapshot.Config.Playlists[playlistIndex].SoundIDs {
+			if !deleteIDs[soundID] {
+				nextIDs = append(nextIDs, soundID)
+			}
+		}
+		if len(nextIDs) != len(snapshot.Config.Playlists[playlistIndex].SoundIDs) {
+			snapshot.Config.Playlists[playlistIndex].SoundIDs = nextIDs
+			snapshot.Config.Playlists[playlistIndex].UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+		}
+	}
 	return a.SaveConfig(snapshot.Config)
 }
 

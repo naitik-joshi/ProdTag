@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-const Version = "ProdTag helper Phase 4.4"
+const Version = "ProdTag helper Phase 4.5"
 
 func Run(args []string, stdout, stderr io.Writer, starter core.PlaybackStarter) int {
 	if len(args) == 0 {

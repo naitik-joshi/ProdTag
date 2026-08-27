@@ -1,6 +1,6 @@
 package core
 
-type PlaybackStarter func(path string, stopPrevious bool) error
+type PlaybackStarter func(path string, stopPrevious bool, volume int) error
 type EventAppender func(RecentEventRecord) error
 
 func HandleTerminalEvent(config AppConfig, event TerminalEvent, start PlaybackStarter, appendEvent EventAppender) (RuleMatchResult, error) {
@@ -23,7 +23,7 @@ func HandleTerminalEvent(config AppConfig, event TerminalEvent, start PlaybackSt
 			result.Message = "Matched rule; app is muted"
 		} else {
 			result.PlaybackAttempted = true
-			if err := start(result.SoundPath, config.StopPreviousOnNewEvent); err != nil {
+			if err := start(result.SoundPath, config.StopPreviousOnNewEvent, config.PlaybackVolume); err != nil {
 				result.PlaybackError = err.Error()
 				result.Message = "Matched rule; playback failed"
 			} else {

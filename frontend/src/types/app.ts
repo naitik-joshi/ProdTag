@@ -25,6 +25,10 @@ export type PlaylistRecord = {
   id: string;
   name: string;
   soundIds: string[];
+  shuffleEnabled: boolean;
+  avoidImmediateRepeat: boolean;
+  createdAt: string;
+  updatedAt: string;
 };
 
 export type RuleRecord = {
@@ -32,7 +36,9 @@ export type RuleRecord = {
   name: string;
   enabled: boolean;
   eventType: string;
-  soundId: string;
+  soundId?: string;
+  targetType?: string;
+  targetId?: string;
   matchMode?: string;
   commandPattern?: string;
   exitCode?: number | null;
@@ -58,6 +64,7 @@ export type RuleMatchResult = {
   sound?: SoundRecord | null;
   soundPath?: string;
   missingSound: boolean;
+  targetUnavailable: boolean;
   playbackAttempted: boolean;
   playbackStarted: boolean;
   playbackError?: string;
@@ -76,6 +83,7 @@ export type RecentEventRecord = {
   soundId?: string;
   soundName?: string;
   missingSound: boolean;
+  targetUnavailable: boolean;
   playbackAttempted: boolean;
   playbackStarted: boolean;
   playbackSkipped: boolean;
@@ -91,6 +99,8 @@ export type PlaybackStatus = {
   method: string;
   playing: boolean;
   message: string;
+  volumeSupported: boolean;
+  volumeMessage: string;
   alternatives: string[];
   suggestions: DependencySuggestion[];
 };
@@ -109,6 +119,7 @@ export type AppConfig = {
   muted: boolean;
   eventEngineEnabled: boolean;
   playbackEnabled: boolean;
+  playbackVolume: number;
   stopPreviousSoundOnNewEvent: boolean;
   localEventPort?: number;
   launchHelperAtStartup: boolean;
@@ -143,6 +154,7 @@ export type AppDataPaths = {
   zshScript: string;
   bashScript: string;
   powerShellScript: string;
+  runtimeStateFile: string;
 };
 
 export type CheckResult = {ok: boolean; label: string; detail: string; path?: string};

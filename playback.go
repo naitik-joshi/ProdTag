@@ -15,7 +15,7 @@ func (a *App) StopPlayback() (PlaybackStatus, error) {
 	return getPlaybackStatus(), nil
 }
 func getPlaybackStatus() PlaybackStatus { return core.GetPlaybackStatus() }
-func startNativePlayback(path string, stopPrevious bool) error {
-	return core.StartPlayback(path, stopPrevious)
+func startNativePlayback(path string, stopPrevious bool, volume int) error {
+	return core.StartPlayback(path, stopPrevious, volume)
 }
 func stopNativePlayback() error { return core.StopPlayback() }

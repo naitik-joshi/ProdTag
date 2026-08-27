@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-const ConfigVersion = 2
+const ConfigVersion = 3
 
 func GetAppDataPaths() (AppDataPaths, error) { return appDataPaths(runtime.GOOS) }
 
@@ -40,7 +40,7 @@ func appDataPaths(goos string) (AppDataPaths, error) {
 		ConfigDir: configDir, DataDir: dataDir, ConfigFile: filepath.Join(configDir, "config.json"), MatcherCacheFile: filepath.Join(configDir, "matcher-cache.json"),
 		OriginalSoundsDir: filepath.Join(dataDir, "sounds", "originals"), ProcessedSoundsDir: filepath.Join(dataDir, "sounds", "processed"), LogsDir: filepath.Join(dataDir, "logs"),
 		BinDir: filepath.Join(dataDir, "bin"), IntegrationsDir: filepath.Join(dataDir, "integrations"), HelperBinary: filepath.Join(dataDir, "bin", helper),
-		ZshScript: filepath.Join(dataDir, "integrations", "prodtag.zsh"), BashScript: filepath.Join(dataDir, "integrations", "prodtag.bash"), PowerShellScript: filepath.Join(dataDir, "integrations", "prodtag.ps1"),
+		ZshScript: filepath.Join(dataDir, "integrations", "prodtag.zsh"), BashScript: filepath.Join(dataDir, "integrations", "prodtag.bash"), PowerShellScript: filepath.Join(dataDir, "integrations", "prodtag.ps1"), RuntimeStateFile: filepath.Join(dataDir, "runtime-state.json"),
 	}, nil
 }
 
@@ -118,7 +118,16 @@ func NormalizeConfig(c AppConfig) AppConfig {
 		c.PlaybackEnabled = true
 		c.StopPreviousOnNewEvent = true
 	}
+	if original < 3 && c.PlaybackVolume == 0 {
+		c.PlaybackVolume = 100
+	}
 	c.Version = ConfigVersion
+	if c.PlaybackVolume < 0 {
+		c.PlaybackVolume = 0
+	}
+	if c.PlaybackVolume > 100 {
+		c.PlaybackVolume = 100
+	}
 	if c.Sounds == nil {
 		c.Sounds = []SoundRecord{}
 	}
@@ -140,6 +149,13 @@ func NormalizeConfig(c AppConfig) AppConfig {
 		}
 	}
 	for i := range c.Rules {
+		if c.Rules[i].TargetType == "" && c.Rules[i].SoundID != "" {
+			c.Rules[i].TargetType = "sound"
+			c.Rules[i].TargetID = c.Rules[i].SoundID
+		}
+		if c.Rules[i].TargetType == "sound" && c.Rules[i].TargetID == "" {
+			c.Rules[i].TargetID = c.Rules[i].SoundID
+		}
 		if c.Rules[i].CreatedAt == "" {
 			c.Rules[i].CreatedAt = c.UpdatedAt
 		}
@@ -147,10 +163,21 @@ func NormalizeConfig(c AppConfig) AppConfig {
 			c.Rules[i].UpdatedAt = c.Rules[i].CreatedAt
 		}
 	}
+	for i := range c.Playlists {
+		if c.Playlists[i].SoundIDs == nil {
+			c.Playlists[i].SoundIDs = []string{}
+		}
+		if c.Playlists[i].CreatedAt == "" {
+			c.Playlists[i].CreatedAt = c.UpdatedAt
+		}
+		if c.Playlists[i].UpdatedAt == "" {
+			c.Playlists[i].UpdatedAt = c.Playlists[i].CreatedAt
+		}
+	}
 	return c
 }
 func DefaultConfig() AppConfig {
-	return NormalizeConfig(AppConfig{Version: ConfigVersion, Listening: true, EventEngineEnabled: true, PlaybackEnabled: true, StopPreviousOnNewEvent: true, Hotkeys: HotkeySettings{}, Integrations: IntegrationSettings{}})
+	return NormalizeConfig(AppConfig{Version: ConfigVersion, Listening: true, EventEngineEnabled: true, PlaybackEnabled: true, PlaybackVolume: 100, StopPreviousOnNewEvent: true, Hotkeys: HotkeySettings{}, Integrations: IntegrationSettings{}})
 }
 func DefaultMatcherCache() MatcherCache {
 	return MatcherCache{Version: ConfigVersion, Complete: true, EnabledEventTypes: []string{}, BroadEventTypes: []string{}, Candidates: []MatcherCacheCandidate{}, UpdatedAt: time.Now().UTC().Format(time.RFC3339Nano)}

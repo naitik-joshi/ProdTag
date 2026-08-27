@@ -24,12 +24,17 @@ var playbackState = struct {
 
 func DetectPlayback(goos string, lookup commandLookup) PlaybackStatus {
 	choice := selectPlayback(goos, lookup)
-	status := PlaybackStatus{Supported: choice.Method != "", Platform: goos, Method: choice.Method, Alternatives: choice.Alternatives, Suggestions: choice.Suggestions}
+	status := PlaybackStatus{Supported: choice.Method != "", Platform: goos, Method: choice.Method, Alternatives: choice.Alternatives, Suggestions: choice.Suggestions, VolumeSupported: volumeSupported(choice.Method)}
 	if status.Supported {
 		status.Message = "Backend playback uses " + choice.Method + "."
 	} else {
 		status.Method = "unavailable"
 		status.Message = missingPlaybackMessage(goos)
+	}
+	if status.VolumeSupported {
+		status.VolumeMessage = "ProdTag volume is applied by this playback backend."
+	} else {
+		status.VolumeMessage = "This playback backend uses system volume; ProdTag volume cannot be applied safely."
 	}
 	playbackState.Lock()
 	status.Playing = playbackState.cmd != nil
@@ -65,7 +70,7 @@ func selectPlayback(goos string, lookup commandLookup) playbackChoice {
 
 func GetPlaybackStatus() PlaybackStatus { return DetectPlayback(runtime.GOOS, exec.LookPath) }
 
-func StartPlayback(path string, stopPrevious bool) error {
+func StartPlayback(path string, stopPrevious bool, volume int) error {
 	if path == "" {
 		return errors.New("sound path is empty")
 	}
@@ -81,7 +86,7 @@ func StartPlayback(path string, stopPrevious bool) error {
 			return err
 		}
 	}
-	cmd := playbackCommand(choice, path)
+	cmd := playbackCommand(choice, path, volume)
 	configureBackgroundProcess(cmd)
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("start %s: %w", choice.Method, err)
@@ -100,18 +105,31 @@ func StartPlayback(path string, stopPrevious bool) error {
 	return nil
 }
 
-func playbackCommand(choice playbackChoice, path string) *exec.Cmd {
+func playbackCommand(choice playbackChoice, path string, volume int) *exec.Cmd {
+	if volume < 0 {
+		volume = 0
+	}
+	if volume > 100 {
+		volume = 100
+	}
 	switch choice.Method {
-	case "afplay", "paplay", "aplay":
+	case "afplay":
+		return exec.Command(choice.Executable, "-v", fmt.Sprintf("%.2f", float64(volume)/100), path)
+	case "paplay":
+		return exec.Command(choice.Executable, fmt.Sprintf("--volume=%d", volume*65536/100), path)
+	case "aplay":
 		return exec.Command(choice.Executable, path)
 	case "ffplay":
-		return exec.Command(choice.Executable, "-nodisp", "-autoexit", "-loglevel", "quiet", path)
+		return exec.Command(choice.Executable, "-nodisp", "-autoexit", "-loglevel", "quiet", "-volume", fmt.Sprintf("%d", volume), path)
 	case "pwsh", "powershell":
 		script := "$p = New-Object System.Media.SoundPlayer; $p.SoundLocation = '" + escapePowerShell(path) + "'; $p.PlaySync()"
 		return exec.Command(choice.Executable, "-NoLogo", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", script)
 	default:
 		return exec.Command(choice.Executable, path)
 	}
+}
+func volumeSupported(method string) bool {
+	return method == "afplay" || method == "paplay" || method == "ffplay"
 }
 func escapePowerShell(value string) string {
 	result := ""

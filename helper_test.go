@@ -209,6 +209,86 @@ func TestRunHelperEmitMatchesAndLogsWithoutRealPlayback(t *testing.T) {
 	}
 }
 
+func TestPlaylistCRUDAndSoundDeletionCleanup(t *testing.T) {
+	isolateUserDirs(t)
+	app := NewApp()
+	first := importTestSound(t, "first.wav")
+	second := importTestSound(t, "second.wav")
+
+	snapshot, err := app.CreatePlaylist(PlaylistRequest{
+		Name: "Producer tags", SoundIDs: []string{first.ID, second.ID},
+		ShuffleEnabled: true, AvoidImmediateRepeat: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	playlist := snapshot.Config.Playlists[0]
+	if len(playlist.SoundIDs) != 2 || !playlist.ShuffleEnabled || !playlist.AvoidImmediateRepeat {
+		t.Fatalf("created playlist = %+v", playlist)
+	}
+
+	snapshot, err = app.UpdatePlaylist(PlaylistRequest{ID: playlist.ID, Name: "Updated", SoundIDs: []string{first.ID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snapshot.Config.Playlists[0].Name != "Updated" || len(snapshot.Config.Playlists[0].SoundIDs) != 1 {
+		t.Fatalf("updated playlist = %+v", snapshot.Config.Playlists[0])
+	}
+
+	snapshot, err = app.DeleteSound(first.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Config.Playlists) != 1 || len(snapshot.Config.Playlists[0].SoundIDs) != 0 {
+		t.Fatalf("empty playlist was not preserved: %+v", snapshot.Config.Playlists)
+	}
+}
+
+func TestPlaylistRuleResolvesThroughHelperPath(t *testing.T) {
+	isolateUserDirs(t)
+	app := NewApp()
+	sound := importTestSound(t, "playlist.wav")
+	snapshot, err := app.CreatePlaylist(PlaylistRequest{Name: "Success tags", SoundIDs: []string{sound.ID}, ShuffleEnabled: true, AvoidImmediateRepeat: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	playlist := snapshot.Config.Playlists[0]
+	rule := createTestRule(t, app, RuleRequest{Name: "Playlist rule", Enabled: true, EventType: "command_success", TargetType: "playlist", TargetID: playlist.ID})
+
+	played := ""
+	restore := stubPlayback(t, func(path string, _ bool) error { played = path; return nil })
+	defer restore()
+	var stdout bytes.Buffer
+	var stderr bytes.Buffer
+	code := runHelper([]string{"emit", "--event-type", "command_success", "--command", "ls", "--exit-code", "0"}, &stdout, &stderr)
+	if code != 0 || !strings.Contains(stdout.String(), rule.Name) || !strings.Contains(stdout.String(), sound.Name) || played != sound.OriginalPath {
+		t.Fatalf("playlist helper code=%d stdout=%q stderr=%q played=%q", code, stdout.String(), stderr.String(), played)
+	}
+}
+
+func TestDeletedPlaylistLeavesVisibleUnavailableRule(t *testing.T) {
+	isolateUserDirs(t)
+	app := NewApp()
+	sound := importTestSound(t, "deleted-playlist.wav")
+	snapshot, err := app.CreatePlaylist(PlaylistRequest{Name: "Temporary", SoundIDs: []string{sound.ID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	playlist := snapshot.Config.Playlists[0]
+	rule := createTestRule(t, app, RuleRequest{Name: "Keep me", Enabled: true, EventType: "command_success", TargetType: "playlist", TargetID: playlist.ID})
+	if _, err := app.DeletePlaylist(playlist.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := app.SimulateEvent(TerminalEvent{EventType: "command_success"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.Matched || !result.TargetUnavailable || result.Rule == nil || result.Rule.ID != rule.ID || !strings.Contains(result.Message, "playlist is missing") {
+		t.Fatalf("missing playlist result = %+v", result)
+	}
+}
+
 func TestHandledEventLogRoundTrip(t *testing.T) {
 	isolateUserDirs(t)
 
