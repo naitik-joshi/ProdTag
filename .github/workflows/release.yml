@@ -1,0 +1,91 @@
+name: Release
+
+# Push a tag such as v1.0.0. The result is a draft release to check and publish.
+# Started by hand, it only builds the packages and attaches them to the run.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - os: macos-latest
+            args: -platform darwin/universal
+          - os: windows-latest
+            args: -platform windows/amd64 -nsis
+          - os: ubuntu-24.04
+            args: -platform linux/amd64 -tags webkit2_41
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Read the version, and check that a tag matches it
+        run: |
+          version=$(node -p "require('./wails.json').info.productVersion")
+          test "$GITHUB_REF_TYPE" != tag || test "v$version" = "$GITHUB_REF_NAME" || { echo "wails.json says $version, the tag says $GITHUB_REF_NAME"; exit 1; }
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Install Linux libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev libx11-dev
+
+      - name: Install the Windows installer builder
+        if: runner.os == 'Windows'
+        run: choco install nsis --no-progress -y
+
+      - name: Build
+        run: |
+          go install github.com/wailsapp/wails/v2/cmd/wails@$(go list -m -f '{{.Version}}' github.com/wailsapp/wails/v2)
+          export PATH="$PATH:$(go env GOPATH)/bin:/c/Program Files (x86)/NSIS"
+          wails build -trimpath -ldflags "-s -w" ${{ matrix.args }}
+
+      - name: Package
+        run: |
+          mkdir out
+          case "$RUNNER_OS" in
+            macOS) ditto -c -k --keepParent build/bin/ProdTag.app "out/ProdTag-$VERSION-macos.zip" ;;
+            Windows) cp build/bin/*-installer.exe "out/ProdTag-$VERSION-windows-setup.exe" ;;
+            Linux) tar -czf "out/ProdTag-$VERSION-linux-amd64.tar.gz" -C build/bin ProdTag ;;
+          esac
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ProdTag-${{ runner.os }}
+          path: out/*
+          if-no-files-found: error
+
+  draft:
+    needs: build
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: out
+          merge-multiple: true
+      - name: Create a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          (cd out && sha256sum * > SHA256SUMS.txt)
+          gh release create "$GITHUB_REF_NAME" out/* --draft --title "ProdTag ${GITHUB_REF_NAME#v}" --generate-notes
