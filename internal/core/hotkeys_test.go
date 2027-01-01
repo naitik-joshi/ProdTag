@@ -2,6 +2,7 @@ package core
 
 import (
 	"encoding/json"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -26,5 +27,21 @@ func TestHotkeyValidationRejectsDuplicateBindings(t *testing.T) {
 func TestHotkeyValidationAllowsUnassignedBindings(t *testing.T) {
 	if err := ValidateHotkeySettings(HotkeySettings{}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestHotkeysNeedX11OnLinux(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux only")
+	}
+	for _, session := range []struct {
+		display, wayland string
+		want             bool
+	}{{":0", "", true}, {":0", "wayland-0", false}, {"", "", false}} {
+		t.Setenv("DISPLAY", session.display)
+		t.Setenv("WAYLAND_DISPLAY", session.wayland)
+		if supported, message := HotkeyCapability(); supported != session.want || supported == (message != "") {
+			t.Errorf("%+v: supported=%t %q", session, supported, message)
+		}
 	}
 }

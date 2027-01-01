@@ -142,7 +142,9 @@ func HotkeyCapability() (bool, string) {
 	case "darwin", "windows":
 		return true, ""
 	case "linux":
-		if os.Getenv("DISPLAY") != "" {
+		// A Wayland session usually has DISPLAY too, for older apps, but grabs
+		// made there work only while one of those apps is in front.
+		if os.Getenv("DISPLAY") != "" && os.Getenv("WAYLAND_DISPLAY") == "" {
 			return true, ""
 		}
 		return false, "Global hotkeys need an X11 session. Wayland does not allow apps to register them."

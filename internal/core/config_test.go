@@ -133,7 +133,7 @@ func TestLongHomeFallsBackToShortSocketPath(t *testing.T) {
 	if got := agentEndpoint("linux", long, long); len(got) > maxSocketPath {
 		t.Fatalf("endpoint %q is %d bytes", got, len(got))
 	}
-	if got := agentEndpoint("linux", "/home/me/data", "/home/me/config"); got != "/home/me/data/agent.sock" {
+	if got := agentEndpoint("linux", "/home/me/data", "/home/me/config"); filepath.ToSlash(got) != "/home/me/data/agent.sock" {
 		t.Fatalf("endpoint = %q", got)
 	}
 }
