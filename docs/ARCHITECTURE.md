@@ -1,271 +1,64 @@
-# ProdTag Architecture
+# Architecture
 
-## Product Summary
-
-ProdTag is a lightweight desktop app that lets developers assign short producer-tag-style audio clips to terminal events.
-
-The app should feel like a modern control center: users import sounds, preview them, create playlists, assign them to command rules, manage integrations, configure hotkeys, and control whether ProdTag is listening.
-
-The core behavior must work even when the desktop UI is closed.
-
-## Final Stack
-
-- Desktop app: Wails v2
-- Backend/helper language: Go
-- Frontend: React + Tailwind CSS
-- Local storage: JSON config + local app data sound library
-- Audio normalization/conversion: FFmpeg
-- Audio playback: Go helper using an audio playback abstraction
-- Shell integrations: zsh, bash, PowerShell
-- Git hooks: skipped in v1
-
-## High-Level Architecture
+ProdTag plays a short sound when a terminal command finishes. It has to do that without slowing the terminal, and without the window open.
 
 ```text
-Terminal shell integration
-        ↓
-Reports completed matching commands
-        ↓
-ProdTag background helper
-        ↓
-Loads rules, checks command + exit code
-        ↓
-Plays assigned sound asynchronously
-
-Desktop UI
-        ↓
-Manages sounds, playlists, rules, hotkeys, integrations, settings
-        ↓
-Writes config and lightweight matcher cache
+ your shell ── prodtag.zsh / .bash / .ps1
+     │   reads shell-filter.txt with builtins only
+     │   no rule could match  →  stop here, no process started
+     ▼
+ prodtag-helper ── short-lived, started in the background
+     │   socket or named pipe
+     ▼
+ prodtag-agent ── matches the rule, picks the sound, plays it, logs it
+     ▲
+     │   config.json
+ ProdTag app ── sounds, playlists, rules, hotkeys, setup
 ```
 
-## Components
+If the agent is not running, the helper does the agent's job itself, so sounds still play. Hotkeys and "stop" need the agent. The helper falls back only when the agent never received the event, so a sound cannot play twice.
 
-### 1. Desktop UI
+## Parts
 
-The Wails app is the main user-facing control panel.
+| Path | What it does |
+|---|---|
+| `main.go`, `app.go`, `sounds.go`, `audio.go`, `system.go` and others in the root | The Wails app: what the window can ask for |
+| `frontend/src` | The window: React, Tailwind, one file per page |
+| `internal/core` | Config, matching, command classification, playback, activity log, file locks |
+| `internal/agent`, `internal/agentipc`, `internal/agentmgr` | The agent, how to talk to it, and how to install, start and stop it |
+| `internal/hotkeys` | Global hotkeys |
+| `internal/integrations` | Editing shell profiles, and the checks behind "doctor" |
+| `internal/runtimefiles`, `internal/bundle`, `tools/bundle` | Packing the agent and helper into the app and installing them |
+| `internal/starter` | Starter sounds (generated, not recorded) and rules |
+| `scripts` | The shell hooks, and tests that run them in real shells |
 
-Pages:
+## The shell filter
 
-- Dashboard
-- Sounds
-- Rules / Events
-- Hotkeys
-- Integrations
-- Settings
+Most commands match no rule, so most commands must cost nothing. Whenever the config is saved, ProdTag writes `shell-filter.txt`: one line per thing worth reporting, with an outcome (`ok`, `fail` or an exit code), a minimum duration and a piece of text the command must contain. The hooks read it with shell builtins.
 
-The UI should be clean, obvious, and beginner-friendly. Users should not need to edit config files manually.
+The filter is deliberately loose. A hit only means "ask the helper". The Go matcher makes the decision, and it is the only place that does. Pausing ProdTag empties the filter.
 
-### 2. Background Helper
+## Matching
 
-The helper is a small Go process that can run without the UI.
+`internal/core/classify.go` works out what a command line does: `cd api && npm test` is a test run, `sudo make build` is a build. `internal/core/matcher.go` then scores every enabled rule, and the most specific one wins. Commands stopped with Ctrl+C count as neither success nor failure.
 
-Responsibilities:
+## Files
 
-- Start at login if enabled.
-- Receive terminal events from shell integrations.
-- Match commands against rules.
-- Play audio asynchronously.
-- Respect listening/mute state.
-- Handle global hotkeys where possible.
-- Keep resource usage low while idle.
+| | macOS | Linux | Windows |
+|---|---|---|---|
+| Config and filter | `~/Library/Application Support/ProdTag` | `~/.config/prodtag` | `%AppData%\ProdTag` |
+| Sounds, log, programs | the same folder | `~/.local/share/prodtag` | the same folder |
 
-Target behavior:
+- `config.json` has a version number. Older versions are upgraded when read. Writes are atomic and locked, because the app and the agent both write it.
+- `sounds/originals` holds imports untouched. `sounds/processed` holds volume-levelled copies.
+- `logs/handled-events.jsonl` holds commands that matched a rule, trimmed to the newest 300 each time it reaches 400. The folders and the file are readable only by you.
 
-- UI closed: sounds still work.
-- Helper idle: near-zero CPU usage.
-- Command execution: no noticeable terminal delay.
+## Packaging
 
-### 3. Shell Integrations
+The app carries the agent and helper inside itself, compressed. A Wails pre-build hook runs `tools/bundle` to build them for the target platform. On setup they are copied to the data folder, so the shell and login item keep working if the app moves. When a newer app opens, it replaces them and restarts the agent.
 
-Shell integrations detect completed commands and send events to the helper.
+## Choices worth knowing
 
-Supported in v1:
-
-- zsh: primary macOS/Linux target
-- bash: common Linux/macOS fallback
-- PowerShell: primary Windows target
-
-A terminal event contains:
-
-```json
-{
-  "command": "npm test",
-  "exitCode": 0,
-  "durationMs": 8400,
-  "shell": "zsh"
-}
-```
-
-The shell integration should use a generated matcher cache so it only calls the helper for commands that might match a user rule. This avoids running ProdTag logic after every tiny command like `ls`, `cd`, or `pwd`.
-
-### 4. Config and App Data
-
-ProdTag stores all settings locally.
-
-Suggested app data locations:
-
-- macOS: `~/Library/Application Support/ProdTag/`
-- Windows: `%APPDATA%/ProdTag/`
-- Linux: `~/.config/prodtag/` and `~/.local/share/prodtag/`
-
-Main files:
-
-```text
-config.json
-matcher-cache.json
-sounds/
-  originals/
-  processed/
-logs/
-```
-
-The UI should be the source of truth for edits. Manual config editing is optional/debug-only.
-
-## Audio Strategy
-
-Users may import common formats such as MP3, WAV, M4A, FLAC, or OGG.
-
-For v1, keep the original file and create a normalized internal playback copy.
-
-Recommended v1 internal format:
-
-```text
-Normalized WAV
-```
-
-Reason:
-
-- Fast and simple playback.
-- Easier cross-platform reliability.
-- Less codec pain in the helper.
-- Storage cost is acceptable for short producer tags.
-
-Later versions can support normalized MP3/OGG storage if needed.
-
-Import pipeline:
-
-```text
-User drops file
-↓
-Copy original
-↓
-Read metadata
-↓
-Normalize loudness
-↓
-Convert to internal playback WAV
-↓
-Save sound record
-↓
-Update UI
-```
-
-The UI must show real progress steps, not only a generic spinner.
-
-Example statuses:
-
-- Importing file...
-- Reading metadata...
-- Normalizing volume...
-- Creating playback copy...
-- Saving sound...
-- Done
-
-## Rules / Events Model
-
-Events are command-rule presets, not Git hooks.
-
-Rule fields:
-
-- Name
-- Enabled/disabled
-- Pattern
-- Match type: exact, startsWith, contains, regex
-- Condition: success, failure, any
-- Assigned sound or playlist
-- Optional cooldown
-- Optional chance/probability
-
-Built-in presets:
-
-- Git commit success/fail
-- Git push attempt/success/fail
-- Test success/fail
-- Build success/fail
-- Custom command success/fail
-
-Examples:
-
-```text
-Rule: Git push success
-Match: startsWith `git push`
-Condition: success
-Playlist: Git Success Tags
-```
-
-```text
-Rule: npm test fail
-Match: exact `npm test`
-Condition: failure
-Playlist: Test Failure Tags
-```
-
-## Listening and Mute States
-
-Use clear states:
-
-- Listening On: events are processed and sounds play.
-- Listening Paused: terminal events are ignored.
-- Muted: events are logged but audio does not play.
-- Stop Audio: immediately stops current playback.
-
-## Hotkeys
-
-V1 hotkeys:
-
-- Stop current audio
-- Toggle listening on/off
-- Mute/unmute
-- Open app
-
-Hotkeys should be configurable from the UI because OS-level shortcuts can conflict.
-
-## Git Hooks Decision
-
-Git hooks are skipped in v1.
-
-Reason:
-
-- ProdTag detects commands through shell integrations.
-- `git commit` and `git push` are handled as normal command rules.
-- Hooks add repo-specific complexity.
-- Hooks are only needed later for Git actions triggered outside the terminal, such as VS Code Git UI or GitHub Desktop.
-
-Possible later feature:
-
-- Optional Git hook mode for GUI Git clients.
-
-## Performance Rules
-
-ProdTag must stay lightweight.
-
-Rules:
-
-- The UI must not be required for playback.
-- The helper must be idle most of the time.
-- The shell integration must pre-filter commands using a small matcher cache.
-- Audio playback must be async/non-blocking.
-- Normalization happens only during import, not during playback.
-- Avoid heavy parsing after every terminal command.
-
-## Non-Goals for v1
-
-- Cloud sync
-- Accounts/login
-- Marketplace
-- Built-in AI audio generation
-- Git GUI detection
-- Per-repo profiles
-- AI agent completion detection
-- Advanced analytics
+- **No Git hooks.** `git commit` and `git push` are ordinary commands to the shell. Git actions from an editor's buttons are not seen.
+- **No network.** The agent listens on a Unix socket, or a named pipe on Windows. There is no port.
+- **Players are the system's own** (`afplay`, `pw-play`, `paplay`, PowerShell's MediaPlayer), so the agent carries no audio engine and idles at about 10 MB.
