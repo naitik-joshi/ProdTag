@@ -67,6 +67,10 @@ func bundle(platform string) error {
 			if err := run(exec.Command("lipo", append([]string{"-create", "-output", binary}, built...)...)); err != nil {
 				return err
 			}
+			// lipo keeps each half's own signature; this covers the whole file.
+			if err := run(exec.Command("codesign", "--force", "--sign", "-", binary)); err != nil {
+				return err
+			}
 		}
 		if err := compress(binary, filepath.Join(bin, name+".gz")); err != nil {
 			return err
