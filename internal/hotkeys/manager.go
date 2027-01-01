@@ -6,8 +6,6 @@ import (
 	"ProdTag/internal/agentipc"
 	"ProdTag/internal/core"
 	"errors"
-	"os"
-	"runtime"
 	"strings"
 	"sync"
 
@@ -20,15 +18,7 @@ type Manager struct {
 	statuses   []agentipc.HotkeyStatus
 }
 
-func Capability() (bool, string) {
-	if runtime.GOOS == "linux" && os.Getenv("WAYLAND_DISPLAY") != "" && os.Getenv("DISPLAY") == "" {
-		return false, "Global hotkeys require an X11 session; this Wayland session does not expose one."
-	}
-	if runtime.GOOS != "darwin" && runtime.GOOS != "windows" && runtime.GOOS != "linux" {
-		return false, "Global hotkeys are unavailable on this platform."
-	}
-	return true, "Global hotkeys are available when the OS grants registration permission."
-}
+func Capability() (bool, string) { return core.HotkeyCapability() }
 
 func (m *Manager) Register(settings core.HotkeySettings, callback func(string)) []agentipc.HotkeyStatus {
 	m.mu.Lock()
@@ -62,7 +52,7 @@ func (m *Manager) Register(settings core.HotkeySettings, callback func(string)) 
 		}
 		hk := hotkey.New(mods, key)
 		if err := hk.Register(); err != nil {
-			status.Error = err.Error()
+			status.Error = "Another app or the system already uses this shortcut."
 			statuses = append(statuses, status)
 			continue
 		}
@@ -113,7 +103,9 @@ func nativeKey(key string) (hotkey.Key, bool) {
 		"S": hotkey.KeyS, "T": hotkey.KeyT, "U": hotkey.KeyU, "V": hotkey.KeyV, "W": hotkey.KeyW, "X": hotkey.KeyX,
 		"Y": hotkey.KeyY, "Z": hotkey.KeyZ, "0": hotkey.Key0, "1": hotkey.Key1, "2": hotkey.Key2, "3": hotkey.Key3,
 		"4": hotkey.Key4, "5": hotkey.Key5, "6": hotkey.Key6, "7": hotkey.Key7, "8": hotkey.Key8, "9": hotkey.Key9,
-		"SPACE": hotkey.KeySpace,
+		"SPACE": hotkey.KeySpace, "RETURN": hotkey.KeyReturn, "UP": hotkey.KeyUp, "DOWN": hotkey.KeyDown, "LEFT": hotkey.KeyLeft, "RIGHT": hotkey.KeyRight,
+		"F1": hotkey.KeyF1, "F2": hotkey.KeyF2, "F3": hotkey.KeyF3, "F4": hotkey.KeyF4, "F5": hotkey.KeyF5, "F6": hotkey.KeyF6,
+		"F7": hotkey.KeyF7, "F8": hotkey.KeyF8, "F9": hotkey.KeyF9, "F10": hotkey.KeyF10, "F11": hotkey.KeyF11, "F12": hotkey.KeyF12,
 	}
 	value, ok := keys[key]
 	return value, ok

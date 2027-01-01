@@ -9,9 +9,9 @@ import (
 
 type Manager struct{ statuses []agentipc.HotkeyStatus }
 
-func Capability() (bool, string) { return false, "Global hotkeys are unavailable in this build." }
+func Capability() (bool, string) { return false, "Global hotkeys are not available in this build." }
 func (m *Manager) Register(settings core.HotkeySettings, _ func(string)) []agentipc.HotkeyStatus {
-	message := "Global hotkeys are unavailable in this build."
+	message := "Global hotkeys are not available in this build."
 	m.statuses = []agentipc.HotkeyStatus{
 		{Action: "stopAudio", Display: core.FormatHotkey(settings.StopAudio), Enabled: settings.StopAudio.Enabled, Error: message},
 		{Action: "toggleListening", Display: core.FormatHotkey(settings.ToggleListening), Enabled: settings.ToggleListening.Enabled, Error: message},
