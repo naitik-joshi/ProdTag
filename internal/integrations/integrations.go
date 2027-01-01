@@ -1,466 +1,293 @@
+// Package integrations connects ProdTag to the user's shells and checks that
+// the whole chain from terminal to sound is working.
 package integrations
 
 import (
-	"ProdTag/internal/agentipc"
-	"ProdTag/internal/agentmgr"
 	"ProdTag/internal/core"
-	"errors"
+	"ProdTag/internal/runtimefiles"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"sort"
 	"strings"
+	"sync"
 )
 
-const MarkerStart = "# >>> ProdTag >>>"
-const MarkerEnd = "# <<< ProdTag <<<"
-
-type CheckResult struct {
-	OK     bool   `json:"ok"`
-	Label  string `json:"label"`
-	Detail string `json:"detail"`
-	Path   string `json:"path,omitempty"`
-}
-type IntegrationStatus struct {
-	Shell                 string        `json:"shell"`
-	DisplayName           string        `json:"displayName"`
-	Supported             bool          `json:"supported"`
-	PlatformRelevant      bool          `json:"platformRelevant"`
-	ShellExecutableFound  bool          `json:"shellExecutableFound"`
-	ShellExecutable       string        `json:"shellExecutable,omitempty"`
-	HelperInstalled       bool          `json:"helperInstalled"`
-	HelperExecutable      bool          `json:"helperExecutable"`
-	ScriptInstalled       bool          `json:"scriptInstalled"`
-	ProfileConfigured     bool          `json:"profileConfigured"`
-	ProfileState          string        `json:"profileState"`
-	ProfilePath           string        `json:"profilePath,omitempty"`
-	HelperPath            string        `json:"helperPath"`
-	ScriptPath            string        `json:"scriptPath"`
-	MatcherCachePath      string        `json:"matcherCachePath"`
-	CurrentSessionCommand string        `json:"currentSessionCommand"`
-	DisableSessionCommand string        `json:"disableSessionCommand"`
-	DebugEnableCommand    string        `json:"debugEnableCommand"`
-	DebugDisableCommand   string        `json:"debugDisableCommand"`
-	DebugLogCommand       string        `json:"debugLogCommand"`
-	Problems              []string      `json:"problems"`
-	Warnings              []string      `json:"warnings"`
-	Checks                []CheckResult `json:"checks"`
-}
-type DoctorResult struct {
-	OK                 bool                 `json:"ok"`
-	Platform           string               `json:"platform"`
-	ConfigPath         string               `json:"configPath"`
-	MatcherCacheValid  bool                 `json:"matcherCacheValid"`
-	RuleCount          int                  `json:"ruleCount"`
-	Listening          bool                 `json:"listening"`
-	EventEngineEnabled bool                 `json:"eventEngineEnabled"`
-	Muted              bool                 `json:"muted"`
-	PlaybackEnabled    bool                 `json:"playbackEnabled"`
-	Playback           core.PlaybackStatus  `json:"playback"`
-	Integrations       []IntegrationStatus  `json:"integrations"`
-	Agent              agentipc.AgentStatus `json:"agent"`
+// Status describes one shell on this machine.
+type Status struct {
+	Shell       string `json:"shell"`
+	DisplayName string `json:"displayName"`
+	// Available means the shell is installed.
+	Available bool `json:"available"`
+	// Default marks the shell new terminals open with.
+	Default      bool   `json:"default"`
+	Connected    bool   `json:"connected"`
+	ProfileState string `json:"profileState"`
+	ProfilePath  string `json:"profilePath"`
+	Problem      string `json:"problem"`
+	// ActivateCommand connects a terminal that is already open.
+	ActivateCommand string `json:"activateCommand"`
+	PauseCommand    string `json:"pauseCommand"`
+	DebugCommand    string `json:"debugCommand"`
+	DebugLogCommand string `json:"debugLogCommand"`
 }
 
-func ListStatuses() ([]IntegrationStatus, error) {
+type shell struct {
+	id, name    string
+	executables []string
+	powerShell  bool
+}
+
+func shells() []shell {
+	list := []shell{{id: "zsh", name: "zsh", executables: []string{"zsh"}}, {id: "bash", name: "Bash", executables: []string{"bash"}}, {id: "pwsh", name: "PowerShell 7", executables: []string{"pwsh"}, powerShell: true}}
+	if runtime.GOOS == "windows" {
+		// Bash and zsh on Windows mean WSL or Git Bash, which this build cannot hook.
+		return []shell{list[2], {id: "powershell", name: "Windows PowerShell", executables: []string{"powershell"}, powerShell: true}}
+	}
+	return list
+}
+
+func findShell(id string) (shell, error) {
+	for _, candidate := range shells() {
+		if candidate.id == id {
+			return candidate, nil
+		}
+	}
+	return shell{}, fmt.Errorf("unsupported shell %q", id)
+}
+
+// DefaultShell is the shell most new terminals use.
+func DefaultShell() string {
+	if runtime.GOOS == "windows" {
+		if _, err := core.FindTool("pwsh"); err == nil {
+			return "pwsh"
+		}
+		return "powershell"
+	}
+	switch name := filepath.Base(os.Getenv("SHELL")); name {
+	case "zsh", "bash", "pwsh":
+		return name
+	}
+	if runtime.GOOS == "darwin" {
+		return "zsh"
+	}
+	return "bash"
+}
+
+func ListStatuses() ([]Status, error) {
 	paths, err := core.GetAppDataPaths()
 	if err != nil {
 		return nil, err
 	}
-	shells := []string{"zsh", "bash", "powershell"}
-	statuses := make([]IntegrationStatus, 0, len(shells))
-	for _, shell := range shells {
-		status, err := statusFor(shell, paths)
-		if err != nil {
-			return nil, err
-		}
-		statuses = append(statuses, status)
+	statuses := []Status{}
+	for _, item := range shells() {
+		statuses = append(statuses, statusFor(item, paths))
 	}
-	sort.SliceStable(statuses, func(i, j int) bool {
-		if statuses[i].PlatformRelevant == statuses[j].PlatformRelevant {
-			return i < j
-		}
-		return statuses[i].PlatformRelevant
-	})
 	return statuses, nil
 }
-func Doctor() (DoctorResult, error) {
-	snapshot, err := core.LoadConfigSnapshot()
-	if err != nil {
-		return DoctorResult{}, err
+
+func statusFor(item shell, paths core.AppDataPaths) Status {
+	script := item.script(paths)
+	status := Status{Shell: item.id, DisplayName: item.name, Default: item.id == DefaultShell(), ProfileState: ProfileMissing}
+	if item.powerShell {
+		source := ". " + runtimefiles.PowerShellQuote(script)
+		status.ActivateCommand, status.PauseCommand = source, "$env:PRODTAG_ENABLED = '0'"
+		status.DebugCommand, status.DebugLogCommand = "$env:PRODTAG_DEBUG = '1'", "Get-Content (Join-Path ([IO.Path]::GetTempPath()) 'prodtag-debug.log') -Tail 50"
+	} else {
+		status.ActivateCommand, status.PauseCommand = "source "+runtimefiles.ShellQuote(script), "PRODTAG_ENABLED=0"
+		status.DebugCommand, status.DebugLogCommand = "PRODTAG_DEBUG=1", `tail -n 50 "${TMPDIR:-/tmp}/prodtag-debug.log"`
 	}
-	statuses, err := ListStatuses()
+	executable, err := item.find()
 	if err != nil {
-		return DoctorResult{}, err
+		status.Problem = item.name + " is not installed."
+		return status
 	}
-	_, cacheErr := core.ReadMatcherCache(snapshot.Paths.MatcherCacheFile)
-	playback := core.GetPlaybackStatus()
-	agentStatus, _ := agentmgr.Status()
-	ok := cacheErr == nil && playback.Supported
-	configuredRelevant := 0
-	for _, status := range statuses {
-		if status.PlatformRelevant && status.ProfileConfigured {
-			configuredRelevant++
-			if !status.HelperExecutable || !status.ScriptInstalled || status.ProfileState != "configured" {
-				ok = false
-			}
+	status.Available = true
+	profile, problem, err := item.profile(executable)
+	if err != nil {
+		status.Problem = err.Error()
+		return status
+	}
+	status.ProfilePath, status.ProfileState = profile, DetectMarkerState(profile)
+	switch status.ProfileState {
+	case ProfileConfigured:
+		if _, err := os.Stat(script); err != nil || !runtimefiles.Installed(paths) {
+			status.Problem = "ProdTag's background files are missing. Reconnect to restore them."
+		} else {
+			status.Connected, status.Problem = true, problem
 		}
+	case ProfilePartial:
+		status.Problem = errPartialBlock.Error()
+	case ProfileUnreadable:
+		status.Problem = "ProdTag cannot read " + profile + "."
 	}
-	if configuredRelevant == 0 {
-		ok = false
-	}
-	if snapshot.Config.LaunchAgentAtLogin && (!agentStatus.AgentInstalled || !agentStatus.LaunchAtLogin) {
-		ok = false
-	}
-	return DoctorResult{OK: ok, Platform: runtime.GOOS, ConfigPath: snapshot.Paths.ConfigFile, MatcherCacheValid: cacheErr == nil, RuleCount: len(snapshot.Config.Rules), Listening: snapshot.Config.Listening, EventEngineEnabled: snapshot.Config.EventEngineEnabled, Muted: snapshot.Config.Muted, PlaybackEnabled: snapshot.Config.PlaybackEnabled, Playback: playback, Integrations: statuses, Agent: agentStatus}, nil
-}
-func Install(shell string) (DoctorResult, error) {
-	paths, err := core.GetAppDataPaths()
-	if err != nil {
-		return DoctorResult{}, err
-	}
-	status, err := statusFor(shell, paths)
-	if err != nil {
-		return DoctorResult{}, err
-	}
-	if !status.Supported {
-		return Doctor()
-	}
-	if err := installAssets(shell, paths); err != nil {
-		return DoctorResult{}, err
-	}
-	profile, err := profilePath(shell)
-	if err != nil {
-		return DoctorResult{}, err
-	}
-	if err := InstallMarkedBlock(profile, profileBlock(shell, paths)); err != nil {
-		return DoctorResult{}, err
-	}
-	return Doctor()
-}
-func Uninstall(shell string) (DoctorResult, error) {
-	profile, err := profilePath(shell)
-	if err != nil {
-		if errors.Is(err, exec.ErrNotFound) {
-			return Doctor()
-		}
-		return DoctorResult{}, err
-	}
-	if err := RemoveMarkedBlock(profile); err != nil {
-		return DoctorResult{}, err
-	}
-	return Doctor()
+	return status
 }
 
-func statusFor(shell string, paths core.AppDataPaths) (IntegrationStatus, error) {
-	profile, profileErr := profilePath(shell)
-	executable, execErr := shellExecutable(shell)
-	script := scriptPath(shell, paths)
-	helperInfo, helperErr := os.Stat(paths.HelperBinary)
-	scriptInfo, scriptErr := os.Stat(script)
-	state := "unavailable"
-	if profileErr == nil {
-		state = DetectMarkerState(profile)
+// Connect installs the runtime files and adds ProdTag to the shell's profile.
+func Connect(id string) error {
+	item, err := findShell(id)
+	if err != nil {
+		return err
 	}
-	supported := execErr == nil && profileErr == nil
-	problems := []string{}
-	warnings := []string{}
-	if execErr != nil {
-		problems = append(problems, shell+" executable was not found")
+	executable, err := item.find()
+	if err != nil {
+		return fmt.Errorf("%s is not installed", item.name)
 	}
-	if state == "partial" {
-		problems = append(problems, "Profile contains a partial ProdTag marker block")
+	profile, _, err := item.profile(executable)
+	if err != nil {
+		return err
 	}
-	if !playbackRelevant(shell) {
-		warnings = append(warnings, "This shell is available but is not the primary integration for "+runtime.GOOS)
+	paths, err := core.GetAppDataPaths()
+	if err != nil {
+		return err
 	}
-	status := IntegrationStatus{Shell: shell, DisplayName: displayName(shell), Supported: supported, PlatformRelevant: playbackRelevant(shell), ShellExecutableFound: execErr == nil, ShellExecutable: executable, HelperInstalled: helperErr == nil && !helperInfo.IsDir(), HelperExecutable: helperErr == nil && helperInfo.Mode()&0o111 != 0, ScriptInstalled: scriptErr == nil && !scriptInfo.IsDir(), ProfileConfigured: state == "configured", ProfileState: state, ProfilePath: profile, HelperPath: paths.HelperBinary, ScriptPath: script, MatcherCachePath: paths.MatcherCacheFile, Problems: problems, Warnings: warnings}
-	status.CurrentSessionCommand = currentSessionCommand(shell, paths)
-	status.DisableSessionCommand = disableCommand(shell)
-	status.DebugEnableCommand = debugEnableCommand(shell)
-	status.DebugDisableCommand = debugDisableCommand(shell)
-	status.DebugLogCommand = debugLogCommand(shell)
-	status.Checks = []CheckResult{{OK: status.ShellExecutableFound, Label: status.DisplayName, Detail: availability(status.ShellExecutableFound), Path: executable}, {OK: status.HelperInstalled && status.HelperExecutable, Label: "Helper", Detail: helperDetail(status), Path: paths.HelperBinary}, {OK: status.ScriptInstalled, Label: "Integration script", Detail: availability(status.ScriptInstalled), Path: script}, {OK: status.ProfileConfigured, Label: "Profile", Detail: state, Path: profile}}
-	return status, nil
+	// The hook does nothing until the filter exists, so make sure it does.
+	if _, err := core.LoadConfigSnapshot(); err != nil {
+		return err
+	}
+	if !runtimefiles.Installed(paths) || runtimefiles.Outdated(paths) || !exists(item.script(paths)) {
+		if err := runtimefiles.Install(paths); err != nil {
+			return err
+		}
+	}
+	return InstallMarkedBlock(profile, item.block(paths))
 }
-func shellExecutable(shell string) (string, error) {
-	names := map[string][]string{"zsh": {"zsh"}, "bash": {"bash"}, "powershell": {"pwsh", "powershell.exe", "powershell"}}[shell]
-	for _, name := range names {
-		if path, err := exec.LookPath(name); err == nil {
+
+// Disconnect removes ProdTag from the shell's profile. Terminals that are
+// already open keep working until they close, so the script stays in place.
+func Disconnect(id string) error {
+	item, err := findShell(id)
+	if err != nil {
+		return err
+	}
+	executable, err := item.find()
+	if err != nil {
+		return nil
+	}
+	profile, _, err := item.profile(executable)
+	if err != nil {
+		return err
+	}
+	return RemoveMarkedBlock(profile)
+}
+
+// DisconnectAll removes ProdTag from every shell profile.
+func DisconnectAll() error {
+	for _, item := range shells() {
+		if err := Disconnect(item.id); err != nil {
+			return fmt.Errorf("%s: %w", item.name, err)
+		}
+	}
+	return nil
+}
+
+func (item shell) find() (string, error) {
+	for _, name := range item.executables {
+		if path, err := core.FindTool(name); err == nil {
 			return path, nil
 		}
 	}
 	return "", exec.ErrNotFound
 }
-func profilePath(shell string) (string, error) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", err
-	}
-	switch shell {
-	case "zsh":
-		return filepath.Join(home, ".zshrc"), nil
-	case "bash":
-		if runtime.GOOS == "darwin" {
-			return filepath.Join(home, ".bash_profile"), nil
-		}
-		return filepath.Join(home, ".bashrc"), nil
-	case "powershell":
-		exe, err := shellExecutable(shell)
-		if err != nil {
-			return "", err
-		}
-		cmd := exec.Command(exe, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "$PROFILE.CurrentUserAllHosts")
-		configureHidden(cmd)
-		output, err := cmd.Output()
-		if err != nil {
-			return "", fmt.Errorf("detect PowerShell profile: %w", err)
-		}
-		value := strings.TrimSpace(string(output))
-		if value == "" {
-			return "", errors.New("PowerShell returned an empty profile path")
-		}
-		return value, nil
-	}
-	return "", fmt.Errorf("unsupported shell %s", shell)
-}
-func scriptPath(shell string, paths core.AppDataPaths) string {
-	switch shell {
-	case "zsh":
-		return paths.ZshScript
-	case "bash":
-		return paths.BashScript
-	default:
+
+func (item shell) script(paths core.AppDataPaths) string {
+	switch {
+	case item.powerShell:
 		return paths.PowerShellScript
+	case item.id == "bash":
+		return paths.BashScript
 	}
-}
-func installAssets(shell string, paths core.AppDataPaths) error {
-	if err := core.EnsureAppData(); err != nil {
-		return err
-	}
-	root, err := findProjectRoot()
-	if err != nil {
-		return err
-	}
-	if err := copyFile(filepath.Join(root, "scripts", filepath.Base(scriptPath(shell, paths))), scriptPath(shell, paths), 0o755); err != nil {
-		return err
-	}
-	tmp := paths.HelperBinary + ".tmp"
-	cmd := exec.Command("go", "build", "-o", tmp, "./cmd/prodtag-helper")
-	cmd.Dir = root
-	configureHidden(cmd)
-	if output, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("build helper: %w: %s", err, strings.TrimSpace(string(output)))
-	}
-	if err := os.Chmod(tmp, 0o755); err != nil {
-		return err
-	}
-	return os.Rename(tmp, paths.HelperBinary)
-}
-func findProjectRoot() (string, error) {
-	cwd, err := os.Getwd()
-	if err != nil {
-		return "", err
-	}
-	for current := cwd; ; current = filepath.Dir(current) {
-		if _, err := os.Stat(filepath.Join(current, "go.mod")); err == nil {
-			if _, err := os.Stat(filepath.Join(current, "scripts")); err == nil {
-				return current, nil
-			}
-		}
-		parent := filepath.Dir(current)
-		if parent == current {
-			break
-		}
-	}
-	return "", errors.New("project assets unavailable; packaged releases must bundle helper and integration scripts")
-}
-func copyFile(source, destination string, mode os.FileMode) error {
-	data, err := os.ReadFile(source)
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(destination), 0o755); err != nil {
-		return err
-	}
-	tmp := destination + ".tmp"
-	if err := os.WriteFile(tmp, data, mode); err != nil {
-		return err
-	}
-	return os.Rename(tmp, destination)
+	return paths.ZshScript
 }
 
-func InstallMarkedBlock(path, block string) error {
-	data, err := os.ReadFile(path)
-	exists := err == nil
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
+// block is what goes between the markers. It stays quiet if ProdTag's files
+// are ever removed, so a leftover block can never break a terminal.
+func (item shell) block(paths core.AppDataPaths) string {
+	var body string
+	switch script := item.script(paths); {
+	case item.powerShell:
+		quoted := runtimefiles.PowerShellQuote(script)
+		body = "if (Test-Path -LiteralPath " + quoted + ") { . " + quoted + " }"
+	case item.id == "bash":
+		quoted := runtimefiles.ShellQuote(script)
+		body = `if [ -n "$BASH_VERSION" ] && [ -r ` + quoted + " ]; then . " + quoted + "; fi"
+	default:
+		quoted := runtimefiles.ShellQuote(script)
+		body = "if [ -r " + quoted + " ]; then source " + quoted + "; fi"
 	}
-	original := string(data)
-	state := markerState(original)
-	if state == "partial" {
-		return errors.New("profile contains a partial ProdTag marker block")
+	return MarkerStart + "\n" + body + "\n" + MarkerEnd
+}
+
+// profile returns the startup file to edit and any problem that would stop it
+// from running.
+func (item shell) profile(executable string) (string, string, error) {
+	if item.powerShell {
+		return powerShellProfile(executable)
 	}
-	if state == "configured" {
-		return nil
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", "", err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
+	if item.id == "zsh" {
+		return filepath.Join(zshConfigDir(executable, home), ".zshrc"), "", nil
 	}
-	if exists {
-		backup := path + ".prodtag-backup"
-		if _, err := os.Stat(backup); errors.Is(err, os.ErrNotExist) {
-			if err := os.WriteFile(backup, data, 0o600); err != nil {
-				return err
-			}
+	if runtime.GOOS != "darwin" {
+		return filepath.Join(home, ".bashrc"), "", nil
+	}
+	// macOS terminals start login shells, which read only the first of these
+	// that exists. Creating a new .bash_profile would hide the user's .profile.
+	for _, name := range []string{".bash_profile", ".bash_login", ".profile"} {
+		if path := filepath.Join(home, name); exists(path) {
+			return path, "", nil
 		}
 	}
-	content := strings.TrimRight(original, "\r\n")
-	if content != "" {
-		content += "\n\n"
-	}
-	return os.WriteFile(path, []byte(content+block+"\n"), 0o600)
+	return filepath.Join(home, ".bash_profile"), "", nil
 }
-func RemoveMarkedBlock(path string) error {
-	data, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
+
+// zshConfigDir honours ZDOTDIR, which is normally set in .zshenv and therefore
+// invisible to an app started from the Dock.
+func zshConfigDir(executable, home string) string {
+	if dir := os.Getenv("ZDOTDIR"); dir != "" {
+		return dir
 	}
-	if err != nil {
-		return err
+	if !exists(filepath.Join(home, ".zshenv")) {
+		return home
 	}
-	content := string(data)
-	if markerState(content) == "partial" {
-		return errors.New("profile contains a partial ProdTag marker block")
+	output, err := exec.Command(executable, "-c", `print -rn -- "${ZDOTDIR:-$HOME}"`).Output()
+	if dir := strings.TrimSpace(string(output)); err == nil && filepath.IsAbs(dir) {
+		return dir
 	}
-	start := strings.Index(content, MarkerStart)
-	if start < 0 {
-		return nil
-	}
-	relative := strings.Index(content[start:], MarkerEnd)
-	end := start + relative + len(MarkerEnd)
-	if end < len(content) && content[end] == '\r' {
-		end++
-	}
-	if end < len(content) && content[end] == '\n' {
-		end++
-	}
-	before := strings.TrimRight(content[:start], "\r\n")
-	after := strings.TrimLeft(content[end:], "\r\n")
-	result := before
-	if result != "" && after != "" {
-		result += "\n\n"
-	}
-	result += after
-	if result != "" && !strings.HasSuffix(result, "\n") {
-		result += "\n"
-	}
-	return os.WriteFile(path, []byte(result), 0o600)
+	return home
 }
-func DetectMarkerState(path string) string {
-	data, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return "missing"
-	}
-	if err != nil {
-		return "unreadable"
-	}
-	return markerState(string(data))
+
+type powerShellInfo struct {
+	profile, problem string
+	err              error
 }
-func markerState(content string) string {
-	start := strings.Contains(content, MarkerStart)
-	end := strings.Contains(content, MarkerEnd)
-	if start && end {
-		return "configured"
+
+// Asking PowerShell takes a noticeable moment, so each answer is kept.
+var powerShellCache sync.Map
+
+func powerShellProfile(executable string) (string, string, error) {
+	if cached, ok := powerShellCache.Load(executable); ok {
+		info := cached.(powerShellInfo)
+		return info.profile, info.problem, info.err
 	}
-	if start || end {
-		return "partial"
+	info := powerShellInfo{}
+	cmd := exec.Command(executable, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "$PROFILE.CurrentUserAllHosts; (Get-ExecutionPolicy).ToString()")
+	core.HideWindow(cmd)
+	output, err := cmd.Output()
+	lines := strings.Split(strings.TrimSpace(strings.ReplaceAll(string(output), "\r\n", "\n")), "\n")
+	if info.profile = strings.TrimSpace(lines[0]); err != nil || info.profile == "" {
+		info.err = fmt.Errorf("could not find the PowerShell profile location")
 	}
-	return "not_configured"
+	if policy := strings.TrimSpace(lines[len(lines)-1]); runtime.GOOS == "windows" && (policy == "Restricted" || policy == "AllSigned") {
+		info.problem = "PowerShell is set to block profile scripts. Run: Set-ExecutionPolicy -Scope CurrentUser RemoteSigned"
+	}
+	powerShellCache.Store(executable, info)
+	return info.profile, info.problem, info.err
 }
-func profileBlock(shell string, paths core.AppDataPaths) string {
-	lines := []string{MarkerStart}
-	if shell == "powershell" {
-		lines = append(lines, "$env:PRODTAG_HELPER = "+psQuote(paths.HelperBinary), "$env:PRODTAG_MATCHER_CACHE = "+psQuote(paths.MatcherCacheFile), "$env:PRODTAG_CONFIG = "+psQuote(paths.ConfigFile), ". "+psQuote(paths.PowerShellScript))
-	} else {
-		lines = append(lines, "export PRODTAG_HELPER="+shQuote(paths.HelperBinary), "export PRODTAG_MATCHER_CACHE="+shQuote(paths.MatcherCacheFile), "export PRODTAG_CONFIG="+shQuote(paths.ConfigFile), "source "+shQuote(scriptPath(shell, paths)))
-	}
-	return strings.Join(append(lines, MarkerEnd), "\n")
-}
-func currentSessionCommand(shell string, paths core.AppDataPaths) string {
-	if shell == "powershell" {
-		return "$env:PRODTAG_HELPER = " + psQuote(paths.HelperBinary) + "; $env:PRODTAG_MATCHER_CACHE = " + psQuote(paths.MatcherCacheFile) + "; $env:PRODTAG_CONFIG = " + psQuote(paths.ConfigFile) + "; . " + psQuote(paths.PowerShellScript)
-	}
-	return "export PRODTAG_HELPER=" + shQuote(paths.HelperBinary) + " PRODTAG_MATCHER_CACHE=" + shQuote(paths.MatcherCacheFile) + " PRODTAG_CONFIG=" + shQuote(paths.ConfigFile) + "; source " + shQuote(scriptPath(shell, paths))
-}
-func disableCommand(shell string) string {
-	switch shell {
-	case "zsh":
-		return "export PRODTAG_ZSH_ENABLED=0"
-	case "bash":
-		return "export PRODTAG_BASH_ENABLED=0"
-	default:
-		return "$env:PRODTAG_POWERSHELL_ENABLED = '0'"
-	}
-}
-func debugEnableCommand(shell string) string {
-	switch shell {
-	case "zsh":
-		return "export PRODTAG_ZSH_DEBUG=1"
-	case "bash":
-		return "export PRODTAG_BASH_DEBUG=1"
-	default:
-		return "$env:PRODTAG_POWERSHELL_DEBUG = '1'"
-	}
-}
-func debugDisableCommand(shell string) string {
-	switch shell {
-	case "zsh":
-		return "export PRODTAG_ZSH_DEBUG=0"
-	case "bash":
-		return "export PRODTAG_BASH_DEBUG=0"
-	default:
-		return "$env:PRODTAG_POWERSHELL_DEBUG = '0'"
-	}
-}
-func debugLogCommand(shell string) string {
-	if shell == "powershell" {
-		return "Get-Content (Join-Path ([System.IO.Path]::GetTempPath()) 'prodtag-powershell-debug.log') -Tail 50"
-	}
-	return "tail -n 50 \"${TMPDIR:-/tmp}/prodtag-" + shell + "-debug.log\""
-}
-func displayName(shell string) string {
-	if shell == "powershell" {
-		return "PowerShell"
-	}
-	return shell
-}
-func playbackRelevant(shell string) bool {
-	switch runtime.GOOS {
-	case "windows":
-		return shell == "powershell"
-	case "darwin":
-		return shell == "zsh" || shell == "bash"
-	case "linux":
-		return shell == "bash" || shell == "zsh"
-	}
-	return false
-}
-func shQuote(value string) string { return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'" }
-func psQuote(value string) string { return "'" + strings.ReplaceAll(value, "'", "''") + "'" }
-func availability(ok bool) string {
-	if ok {
-		return "available"
-	}
-	return "missing"
-}
-func helperDetail(status IntegrationStatus) string {
-	if !status.HelperInstalled {
-		return "missing"
-	}
-	if !status.HelperExecutable {
-		return "not executable"
-	}
-	return "installed and executable"
-}
+
+func exists(path string) bool { _, err := os.Stat(path); return err == nil }
