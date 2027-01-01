@@ -49,7 +49,7 @@ export function Settings() {
 
       <Section title="Your data">
         <div className="group-box">
-          <Setting title="Everything stays on this computer" detail="ProdTag never goes online. It keeps your sounds, your rules and the last 300 commands that matched a rule.">
+          <Setting title="Everything stays on this computer" detail="ProdTag never goes online. It keeps your sounds, your rules and roughly the last 300 commands that matched a rule.">
             <Button onClick={() => void attempt(RevealDataFolder())}>Open folder</Button>
           </Setting>
           <Setting title="Remove from this computer" detail="Undoes the changes to your shell and login items and stops the agent. Do this before you delete the app.">
