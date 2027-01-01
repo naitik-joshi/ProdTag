@@ -6,20 +6,16 @@ export function AddSoundsToPlaylist(arg1, arg2) {
   return window['go']['main']['App']['AddSoundsToPlaylist'](arg1, arg2);
 }
 
-export function CheckAudioTools() {
-  return window['go']['main']['App']['CheckAudioTools']();
+export function AddStarterPack() {
+  return window['go']['main']['App']['AddStarterPack']();
 }
 
-export function ClearRecentEvents() {
-  return window['go']['main']['App']['ClearRecentEvents']();
+export function ClearActivity() {
+  return window['go']['main']['App']['ClearActivity']();
 }
 
-export function CreatePlaylist(arg1) {
-  return window['go']['main']['App']['CreatePlaylist'](arg1);
-}
-
-export function CreateRule(arg1) {
-  return window['go']['main']['App']['CreateRule'](arg1);
+export function ConnectShell(arg1) {
+  return window['go']['main']['App']['ConnectShell'](arg1);
 }
 
 export function DeletePlaylist(arg1) {
@@ -30,136 +26,100 @@ export function DeleteRule(arg1) {
   return window['go']['main']['App']['DeleteRule'](arg1);
 }
 
-export function DeleteSound(arg1) {
-  return window['go']['main']['App']['DeleteSound'](arg1);
-}
-
 export function DeleteSounds(arg1) {
   return window['go']['main']['App']['DeleteSounds'](arg1);
 }
 
-export function EvaluateEvent(arg1) {
-  return window['go']['main']['App']['EvaluateEvent'](arg1);
+export function DisconnectShell(arg1) {
+  return window['go']['main']['App']['DisconnectShell'](arg1);
 }
 
 export function GetAgentStatus() {
   return window['go']['main']['App']['GetAgentStatus']();
 }
 
-export function GetPlaybackStatus() {
-  return window['go']['main']['App']['GetPlaybackStatus']();
+export function GetAppInfo() {
+  return window['go']['main']['App']['GetAppInfo']();
 }
 
-export function GetPlaylistPreviewDataURL(arg1) {
-  return window['go']['main']['App']['GetPlaylistPreviewDataURL'](arg1);
+export function GetAudioTools() {
+  return window['go']['main']['App']['GetAudioTools']();
 }
 
-export function GetSoundPreviewDataURL(arg1) {
-  return window['go']['main']['App']['GetSoundPreviewDataURL'](arg1);
+export function GetPreview(arg1, arg2) {
+  return window['go']['main']['App']['GetPreview'](arg1, arg2);
 }
 
-export function HandleTerminalEvent(arg1) {
-  return window['go']['main']['App']['HandleTerminalEvent'](arg1);
+export function ImportSounds(arg1) {
+  return window['go']['main']['App']['ImportSounds'](arg1);
 }
 
-export function ImportSoundPaths(arg1) {
-  return window['go']['main']['App']['ImportSoundPaths'](arg1);
+export function LevelSound(arg1) {
+  return window['go']['main']['App']['LevelSound'](arg1);
 }
 
-export function ImportSoundWithPicker() {
-  return window['go']['main']['App']['ImportSoundWithPicker']();
+export function ListActivity() {
+  return window['go']['main']['App']['ListActivity']();
 }
 
-export function InstallAgent() {
-  return window['go']['main']['App']['InstallAgent']();
-}
-
-export function InstallShellIntegration(arg1) {
-  return window['go']['main']['App']['InstallShellIntegration'](arg1);
-}
-
-export function InstallZshIntegration() {
-  return window['go']['main']['App']['InstallZshIntegration']();
-}
-
-export function ListHandledEventLog() {
-  return window['go']['main']['App']['ListHandledEventLog']();
-}
-
-export function ListIntegrationStatuses() {
-  return window['go']['main']['App']['ListIntegrationStatuses']();
-}
-
-export function ListRecentEvents() {
-  return window['go']['main']['App']['ListRecentEvents']();
-}
-
-export function ListRules() {
-  return window['go']['main']['App']['ListRules']();
+export function ListShells() {
+  return window['go']['main']['App']['ListShells']();
 }
 
 export function LoadConfig() {
   return window['go']['main']['App']['LoadConfig']();
 }
 
-export function PingAgent() {
-  return window['go']['main']['App']['PingAgent']();
+export function PreviewEvent(arg1) {
+  return window['go']['main']['App']['PreviewEvent'](arg1);
 }
 
-export function ProbeSoundDuration(arg1) {
-  return window['go']['main']['App']['ProbeSoundDuration'](arg1);
+export function RemoveFromSystem() {
+  return window['go']['main']['App']['RemoveFromSystem']();
 }
 
-export function ProcessSound(arg1) {
-  return window['go']['main']['App']['ProcessSound'](arg1);
-}
-
-export function ProcessSounds(arg1) {
-  return window['go']['main']['App']['ProcessSounds'](arg1);
-}
-
-export function ReloadAgentConfig() {
-  return window['go']['main']['App']['ReloadAgentConfig']();
-}
-
-export function RenameSound(arg1) {
-  return window['go']['main']['App']['RenameSound'](arg1);
+export function RenameSound(arg1, arg2) {
+  return window['go']['main']['App']['RenameSound'](arg1, arg2);
 }
 
 export function RestartAgent() {
   return window['go']['main']['App']['RestartAgent']();
 }
 
-export function RunIntegrationDoctor() {
-  return window['go']['main']['App']['RunIntegrationDoctor']();
+export function RevealDataFolder() {
+  return window['go']['main']['App']['RevealDataFolder']();
 }
 
-export function SaveConfig(arg1) {
-  return window['go']['main']['App']['SaveConfig'](arg1);
+export function RevealSound(arg1) {
+  return window['go']['main']['App']['RevealSound'](arg1);
+}
+
+export function RunDoctor() {
+  return window['go']['main']['App']['RunDoctor']();
 }
 
 export function SaveHotkeys(arg1) {
   return window['go']['main']['App']['SaveHotkeys'](arg1);
 }
 
+export function SavePlaylist(arg1) {
+  return window['go']['main']['App']['SavePlaylist'](arg1);
+}
+
+export function SaveRule(arg1) {
+  return window['go']['main']['App']['SaveRule'](arg1);
+}
+
 export function SelectSoundFiles() {
   return window['go']['main']['App']['SelectSoundFiles']();
 }
 
-export function SetAgentLaunchAtLogin(arg1) {
-  return window['go']['main']['App']['SetAgentLaunchAtLogin'](arg1);
+export function SendEvent(arg1) {
+  return window['go']['main']['App']['SendEvent'](arg1);
 }
 
-export function SetAgentListening(arg1) {
-  return window['go']['main']['App']['SetAgentListening'](arg1);
-}
-
-export function SetAgentMuted(arg1) {
-  return window['go']['main']['App']['SetAgentMuted'](arg1);
-}
-
-export function SimulateEvent(arg1) {
-  return window['go']['main']['App']['SimulateEvent'](arg1);
+export function SetLaunchAtLogin(arg1) {
+  return window['go']['main']['App']['SetLaunchAtLogin'](arg1);
 }
 
 export function StartAgent() {
@@ -170,34 +130,14 @@ export function StopAgent() {
   return window['go']['main']['App']['StopAgent']();
 }
 
-export function StopAgentPlayback() {
-  return window['go']['main']['App']['StopAgentPlayback']();
-}
-
-export function StopPlayback() {
-  return window['go']['main']['App']['StopPlayback']();
-}
-
-export function TestRuleSound(arg1) {
-  return window['go']['main']['App']['TestRuleSound'](arg1);
+export function StopSounds() {
+  return window['go']['main']['App']['StopSounds']();
 }
 
 export function ToggleRule(arg1, arg2) {
   return window['go']['main']['App']['ToggleRule'](arg1, arg2);
 }
 
-export function UninstallShellIntegration(arg1) {
-  return window['go']['main']['App']['UninstallShellIntegration'](arg1);
-}
-
-export function UninstallZshIntegration() {
-  return window['go']['main']['App']['UninstallZshIntegration']();
-}
-
-export function UpdatePlaylist(arg1) {
-  return window['go']['main']['App']['UpdatePlaylist'](arg1);
-}
-
-export function UpdateRule(arg1) {
-  return window['go']['main']['App']['UpdateRule'](arg1);
+export function UpdateSettings(arg1) {
+  return window['go']['main']['App']['UpdateSettings'](arg1);
 }
