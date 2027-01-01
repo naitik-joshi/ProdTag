@@ -145,6 +145,16 @@ ProdTag is a Wails v2 desktop app with a Go backend, React + Tailwind frontend, 
   - Development observations: idle macOS agent at 0.0% CPU and about 35 MB RSS; warm IPC around 0.01 s, direct fallback below 0.01 s in the final run, and a first cold helper launch around 0.49 s.
   - Final validation passed Go tests, frontend production build, helper/agent builds, shell syntax checks, Windows/Linux cross-compiles, and a complete signed macOS `wails build` package.
 
+- Phases 6 and 7: release preparation (1 January 2027).
+  - Commands no rule cares about now start no process. The hooks read `shell-filter.txt` with builtins: zsh went from 1.83 ms to 0.07 ms per command, bash 3.2 from 10.28 ms to between 0.4 and 1.8 ms. `matcher-cache.json` is no longer used.
+  - The app carries the agent and helper, installs them on request and upgrades them. No source checkout is needed.
+  - One-click setup with starter sounds and rules, and one-click removal.
+  - Config is version 5, with locking between the app and the agent. Upgrading from version 2 was checked on a copy of real data.
+  - New interface: Home, Sounds, Rules, Terminals, Hotkeys, Settings, in light and dark.
+  - Only matched commands are logged. Logs written by older versions are cleaned on first start, because they held every command.
+  - Agent idle: about 10 MB of memory and no measurable CPU over 45 s.
+  - CI runs on macOS, Windows and Ubuntu, with real shells and real key presses. Its first run showed that the hotkey library crashed the agent on Linux without X11, so Linux and Windows now have their own hotkey code.
+
 ## Current UX Direction
 
 - Keep the dark sidebar, warm off-white app background, soft white cards, rounded corners, subtle badges, and clean local-control-center feel.
@@ -161,8 +171,4 @@ ProdTag is a Wails v2 desktop app with a Go backend, React + Tailwind frontend, 
 
 ## Next Up
 
-- Phase 6 onboarding and release preparation, including rule presets, packaged agent assets, and native Windows/Linux QA.
-- Future UI backlog: first-run setup wizard, simpler post-onboarding Dashboard, compact/collapsible rule cards, and final cross-page visual consistency pass.
-- Consider the dynamic `All ready sounds` rule target only if presets cannot cover that workflow cleanly.
-- Release packaging must bundle prebuilt platform helper/agent binaries and integration scripts; development installs still build/copy from the checkout.
-- Packaging note: the earlier macOS `UTType` linker/package warning is considered resolved for now; both the user's manual build and the Phase 5 validation produced `build/bin/ProdTag.app` successfully.
+See "Left before a public 1.0" at the top of [ROADMAP.md](ROADMAP.md).

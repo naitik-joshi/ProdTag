@@ -1,5 +1,7 @@
 # ProdTag Project Status
 
+> **1 January 2027:** version 1.0.0 is complete and verified by hand on macOS (Apple silicon). On Windows and Ubuntu the shell hooks, agent and hotkeys pass automated tests, but nobody has used the app there yet. What is left is listed at the top of the [roadmap](ROADMAP.md). The decisions below still hold, with one change: clips are played from the original file unless FFmpeg is installed, in which case a volume-levelled WAV copy is used. FFmpeg is optional.
+
 ## Current Decision Summary
 
 ProdTag is a modern desktop app for developers that plays short producer-tag-style audio clips after selected terminal commands succeed or fail.

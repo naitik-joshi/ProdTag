@@ -33,3 +33,6 @@ build with `wails build`.
 - `info.json` - Application details used for Windows builds. The data here will be used by the Windows installer,
   as well as the application itself (right click the exe -> properties -> details)
 - `wails.exe.manifest` - The main application manifest file.
+## Icons
+
+`appicon.svg` is the source. After changing it, export `appicon.png` at 1024 by 1024. Delete `windows/icon.ico` and the next `wails build` makes a new one from the PNG.

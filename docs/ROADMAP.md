@@ -2,6 +2,18 @@
 
 This roadmap is intentionally short. The goal is to build a usable v1 quickly, not accidentally start a six-month startup.
 
+## Left before a public 1.0
+
+As of 1 January 2027 the code for 1.0 is complete. It is verified by hand on macOS (Apple silicon), and the shell hooks, agent and hotkeys pass automated tests on macOS, Windows and Ubuntu. What is left needs other machines or accounts:
+
+- [x] Run CI for the first time and fix what Windows and Linux turn up.
+- [ ] Try the app by hand on Windows: the window, sound output, login item after a restart, installer.
+- [ ] Try the app by hand on Linux: the window, sound output, autostart after a restart.
+- [ ] Sign and notarize the Mac app. This needs an Apple Developer account. Without it, macOS warns people who download the app.
+- [ ] Choose a license.
+
+The phases below are the original plan, kept as a record.
+
 ## Phase 1 — Skeleton App
 
 Status: Complete.
@@ -45,11 +57,11 @@ Tasks:
 - [x] Show import progress steps in the UI.
 - [x] Add sound list with name, duration, format, and preview button.
 - [x] Add delete/rename sound.
-- [ ] Add playlists/groups.
+- [x] Add playlists/groups.
 
 Done when:
 
-- [ ] User can import a sound, see progress, preview it, and assign it to a group.
+- [x] User can import a sound, see progress, preview it, and assign it to a group.
 
 Notes:
 
@@ -111,7 +123,7 @@ Tasks:
 - [x] Add persistent handled-event JSONL log for helper/CLI events.
 - [x] Add manual macOS zsh integration script.
 - [x] Add manual macOS zsh setup documentation.
-- [ ] Add helper status display in Dashboard.
+- [x] Add helper status display in Dashboard.
 - [x] Add zsh integration first.
 - [x] Add bash integration.
 - [x] Add PowerShell integration.
@@ -126,7 +138,7 @@ Tasks:
 
 Done when:
 
-- [ ] Running a matching command in zsh, bash, or PowerShell can trigger the assigned rule sound through the helper.
+- [x] Running a matching command in zsh, bash, or PowerShell can trigger the assigned rule sound through the helper.
 
 Notes:
 
@@ -187,10 +199,10 @@ Goal: Make ProdTag understandable and installable without development knowledge.
 
 Tasks:
 
-- [ ] Add first-run setup and permission guidance.
-- [ ] Add built-in rule presets for common Git, test, and build commands.
-- [ ] Bundle helper, agent, and shell assets in packaged releases.
-- [ ] Add final Dashboard and cross-page consistency pass.
+- [x] Add first-run setup and permission guidance.
+- [x] Add built-in rule presets for common Git, test, and build commands.
+- [x] Bundle helper, agent, and shell assets in packaged releases.
+- [x] Add final Dashboard and cross-page consistency pass.
 - [ ] Complete Windows and Linux runtime QA.
 - [ ] Add release installer/signing/notarization work where applicable.
 
@@ -204,12 +216,12 @@ Goal: Prepare v1 for friends/open-source release.
 
 Tasks:
 
-- [ ] Add app icons and basic branding.
-- [ ] Add empty-state UI and helpful tooltips.
-- [ ] Add error handling for missing FFmpeg/helper/shell issues.
+- [x] Add app icons and basic branding.
+- [x] Add empty-state UI and helpful tooltips.
+- [x] Add error handling for missing FFmpeg/helper/shell issues.
 - [ ] Add guided dependency setup or one-click install flow for external tools like FFmpeg.
-- [ ] Add README with install/use instructions.
-- [ ] Add GitHub release build workflow if possible.
+- [x] Add README with install/use instructions.
+- [x] Add GitHub release build workflow if possible.
 - [ ] Build/test on macOS, Windows, and Linux.
 
 Done when:
