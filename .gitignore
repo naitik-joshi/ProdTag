@@ -4,4 +4,6 @@ frontend/dist
 .DS_Store
 **/.DS_Store
 
-#custom
+# Written by tools/bundle before each build
+internal/bundle/bin/*
+!internal/bundle/bin/.gitkeep

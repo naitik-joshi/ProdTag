@@ -9,5 +9,15 @@
   "author": {
     "name": "Nick-Zoc",
     "email": "naitikjoshi888@gmail.com"
+  },
+  "preBuildHooks": {
+    "*/*": "go run ../../tools/bundle ${platform}"
+  },
+  "info": {
+    "companyName": "ProdTag",
+    "productName": "ProdTag",
+    "productVersion": "1.0.0",
+    "copyright": "Copyright © 2026–2027 Nick-Zoc",
+    "comments": "Plays your producer tag when a command finishes."
   }
 }
