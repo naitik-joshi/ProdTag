@@ -5,6 +5,7 @@
     --bg: #f7f5f1;
     --surface: #ffffff;
     --sunken: #efebe4;
+    --raised: #ffffff;
     --line: #e5dfd5;
     --line-strong: #cfc7ba;
     --ink: #1d1b18;
@@ -24,6 +25,7 @@
         --bg: #181715;
         --surface: #22201d;
         --sunken: #2b2825;
+    --raised: #45403a;
         --line: #35312c;
         --line-strong: #4d4841;
         --ink: #f4f0e9;
@@ -42,6 +44,7 @@
     --color-bg: var(--bg);
     --color-surface: var(--surface);
     --color-sunken: var(--sunken);
+    --color-raised: var(--raised);
     --color-line: var(--line);
     --color-line-strong: var(--line-strong);
     --color-ink: var(--ink);
@@ -182,9 +185,9 @@
     }
 }
 
+/* Moves but never hides: a window in the background does not run animations. */
 @keyframes rise {
     from {
-        opacity: 0;
         transform: translateY(6px);
     }
 }

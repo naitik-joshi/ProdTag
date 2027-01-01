@@ -103,7 +103,7 @@ export function Segmented<T extends string>({value, options, onChange, label}: {
       {options.map((option) => (
         <button
           key={option.id} type="button" aria-pressed={value === option.id} onClick={() => onChange(option.id)}
-          className={cx('rounded-[7px] px-3 text-[13px] font-medium transition-colors', value === option.id ? 'bg-surface text-ink shadow-sm' : 'text-muted hover:text-ink')}
+          className={cx('rounded-[7px] px-3 text-[13px] font-medium transition-colors', value === option.id ? 'bg-raised text-ink shadow-sm' : 'text-muted hover:text-ink')}
         >
           {option.label}
         </button>
