@@ -3,6 +3,8 @@ package core
 import (
 	"fmt"
 	"os"
+	"runtime"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -50,5 +52,27 @@ func TestActivitySurvivesConcurrentWritersAndDamage(t *testing.T) {
 	wg.Wait()
 	if records, err := ReadActivity(count * 2); err != nil || len(records) != count {
 		t.Fatalf("records=%d err=%v", len(records), err)
+	}
+}
+
+func TestDropUnmatchedActivityErasesOldLogs(t *testing.T) {
+	isolateDirs(t)
+	if err := DropUnmatchedActivity(); err != nil {
+		t.Fatalf("no log yet: %v", err)
+	}
+	path, _ := ActivityPath()
+	old := `{"id":"1","matched":false,"event":{"command":"export TOKEN=secret"}}` + "\n" + `{"id":"2","matched":true,"event":{"command":"npm test"}}` + "\n"
+	if err := os.WriteFile(path, []byte(old), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := DropUnmatchedActivity(); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || strings.Contains(string(data), "secret") || !strings.Contains(string(data), "npm test") {
+		t.Fatalf("log = %s, %v", data, err)
+	}
+	if info, _ := os.Stat(path); runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
+		t.Fatalf("log mode = %v", info.Mode())
 	}
 }

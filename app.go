@@ -39,6 +39,7 @@ func (a *App) startup(ctx context.Context) {
 		return // LoadConfig reports the same problem to the user.
 	}
 	recordAppLocation()
+	_ = core.DropUnmatchedActivity() // Retried at the next start; nothing depends on it.
 	a.syncing.Add(1)
 	go func() {
 		defer a.syncing.Done()

@@ -96,6 +96,36 @@ func ReadActivity(limit int) ([]RecentEventRecord, error) {
 	return records, nil
 }
 
+// DropUnmatchedActivity erases commands that matched no rule. Versions before
+// 1.0 logged every command, in a file other users could read; rewriting it also
+// makes it private.
+func DropUnmatchedActivity() error {
+	path, err := ActivityPath()
+	if err != nil {
+		return err
+	}
+	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return withFileLock(path+".lock", func() error {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		kept := []byte{}
+		for _, line := range activityLines(data) {
+			var record RecentEventRecord
+			if json.Unmarshal(line, &record) == nil && record.Matched {
+				kept = append(append(kept, line...), '\n')
+			}
+		}
+		if len(kept) == len(data) {
+			return nil
+		}
+		return WriteFileAtomic(path, kept, 0o600, false)
+	})
+}
+
 func ClearActivity() error {
 	path, err := ActivityPath()
 	if err != nil {
