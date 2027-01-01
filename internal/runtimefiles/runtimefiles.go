@@ -72,6 +72,11 @@ func Install(paths core.AppDataPaths) error {
 			return err
 		}
 	}
+	// Systems scan a new program on its first launch, which can take half a
+	// second. Doing that now keeps the first sound from being late.
+	warmUp := exec.Command(paths.HelperBinary, "version")
+	core.HideWindow(warmUp)
+	_ = warmUp.Run()
 	return core.WriteFileAtomic(paths.RuntimeVersionFile, []byte(fingerprint(paths)+"\n"), 0o600, false)
 }
 
