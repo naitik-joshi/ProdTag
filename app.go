@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	goruntime "runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
@@ -23,7 +24,12 @@ const (
 )
 
 // App is the API the frontend calls.
-type App struct{ ctx context.Context }
+type App struct {
+	ctx context.Context
+	// syncing is held while the agent is being updated or started, so the first
+	// status the user sees is the settled one.
+	syncing sync.WaitGroup
+}
 
 func NewApp() *App { return &App{} }
 
@@ -33,7 +39,9 @@ func (a *App) startup(ctx context.Context) {
 		return // LoadConfig reports the same problem to the user.
 	}
 	recordAppLocation()
+	a.syncing.Add(1)
 	go func() {
+		defer a.syncing.Done()
 		if err := agentmgr.Sync(); err != nil {
 			runtime.EventsEmit(ctx, eventRuntimeProblem, "ProdTag could not update its background files: "+err.Error())
 		}

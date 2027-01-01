@@ -12,10 +12,14 @@ import (
 	goruntime "runtime"
 )
 
-func (a *App) GetAgentStatus() (agentipc.AgentStatus, error) { return agentmgr.Status() }
-func (a *App) StartAgent() (agentipc.AgentStatus, error)     { return agentmgr.Start() }
-func (a *App) StopAgent() (agentipc.AgentStatus, error)      { return agentmgr.Stop() }
-func (a *App) RestartAgent() (agentipc.AgentStatus, error)   { return agentmgr.Restart() }
+func (a *App) GetAgentStatus() (agentipc.AgentStatus, error) {
+	a.syncing.Wait()
+	return agentmgr.Status()
+}
+
+func (a *App) StartAgent() (agentipc.AgentStatus, error)   { return agentmgr.Start() }
+func (a *App) StopAgent() (agentipc.AgentStatus, error)    { return agentmgr.Stop() }
+func (a *App) RestartAgent() (agentipc.AgentStatus, error) { return agentmgr.Restart() }
 func (a *App) SetLaunchAtLogin(enabled bool) (agentipc.AgentStatus, error) {
 	return agentmgr.SetLaunchAtLogin(enabled)
 }
@@ -36,7 +40,10 @@ func (a *App) DisconnectShell(shell string) ([]integrations.Status, error) {
 	return integrations.ListStatuses()
 }
 
-func (a *App) RunDoctor() (integrations.DoctorResult, error) { return integrations.Doctor() }
+func (a *App) RunDoctor() (integrations.DoctorResult, error) {
+	a.syncing.Wait()
+	return integrations.Doctor()
+}
 
 // RemoveFromSystem undoes everything ProdTag set up outside its own folder:
 // shell profiles, the login item and the background agent. Sounds, rules and

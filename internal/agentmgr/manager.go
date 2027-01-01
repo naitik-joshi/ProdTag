@@ -115,22 +115,31 @@ func Restart() (agentipc.AgentStatus, error) {
 	return Start()
 }
 
-// Sync upgrades installed runtime files after an app update and restarts the
-// agent if it was running. It never installs anything the user has not set up.
+// Sync puts the background files and the agent in the state they should be in
+// when the app opens: current after an app update, and running if it was
+// running or is set to start at login. It never installs anything the user has
+// not set up.
 func Sync() error {
 	paths, err := core.GetAppDataPaths()
 	if err != nil {
 		return err
 	}
-	if !runtimefiles.Installed(paths) || !runtimefiles.Outdated(paths) {
+	if !runtimefiles.Installed(paths) {
 		return nil
 	}
 	_, pingErr := agentipc.Ping(paths.AgentEndpoint)
-	if err := runtimefiles.Install(paths); err != nil {
+	atLogin, _ := LaunchAtLoginStatus(paths)
+	if runtimefiles.Outdated(paths) {
+		if err := runtimefiles.Install(paths); err != nil {
+			return err
+		}
+		if pingErr == nil || atLogin {
+			_, err = Restart()
+		}
 		return err
 	}
-	if pingErr == nil {
-		_, err = Restart()
+	if pingErr != nil && atLogin {
+		_, err = Start()
 	}
 	return err
 }
