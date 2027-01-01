@@ -15,8 +15,8 @@ _prodtag_helper=@PRODTAG_HELPER@
 _prodtag_filter=@PRODTAG_FILTER@
 
 _prodtag_prompt() {
-  local code=$?
-  _prodtag_armed=
+  local code=$? typed=$_prodtag_typed
+  _prodtag_armed= _prodtag_typed=
   # Bash draws a prompt after every Enter, even on an empty line. Only act when
   # a command really ran.
   [[ -n $_prodtag_ran ]] || return $code
@@ -48,9 +48,16 @@ _prodtag_prompt() {
   (( ${#texts[@]} )) || return $code
 
   # Only now is the command text needed, and reading history needs a subshell.
+  shopt -qo history || return $code
   local command hit=
   command=$(HISTTIMEFORMAT= builtin history 1)
   [[ $command =~ ^[[:space:]]*[0-9]+\*?[[:space:]]+(.*)$ ]] && command=${BASH_REMATCH[1]}
+  # A command can be kept out of history, and then the last entry is an older
+  # one. Bash reports what ran with its own spacing and with aliases expanded.
+  if [[ -n $typed && ${HISTCONTROL:-}${HISTIGNORE:+ignoreboth} == *ignore[sb]* &&
+    ${command//[[:space:]]/} != *"${typed//[[:space:]]/}"* ]]; then
+    alias -- "${command%%[[:space:]]*}" >/dev/null 2>&1 || return $code
+  fi
   for text in "${texts[@]}"; do
     if [[ -z $text || $command == *"$text"* ]]; then
       hit=1
@@ -69,45 +76,48 @@ _prodtag_prompt() {
   return $code
 }
 
-# Bash before 4.4 has no PS0, so a DEBUG trap notices the first command after
-# each prompt. Its argument only keeps $_ intact.
+# A DEBUG trap sees the first command of each line. Bash before 4.4 has no PS0,
+# so there it also marks the start. Its argument only keeps $_ intact.
 _prodtag_preexec() {
   [[ -n $_prodtag_armed && -z ${COMP_LINE:-} ]] || return 0
   case $BASH_COMMAND in _prodtag_*) return 0 ;; esac
   _prodtag_armed=
+  _prodtag_typed=$BASH_COMMAND
+  [[ -n $_prodtag_ran ]] && return 0
   _prodtag_ran=1
   _prodtag_started=$SECONDS
 }
 
 if [[ -z ${_prodtag_hooked:-} ]]; then
-  _prodtag_hooked=1 _prodtag_ran= _prodtag_armed= _prodtag_started=0 _prodtag_x=x
-  _prodtag_last=
+  _prodtag_hooked=1 _prodtag_ran= _prodtag_armed= _prodtag_started=0 _prodtag_x=x _prodtag_typed=
+  _prodtag_arm=_prodtag_armed=1
   if (( BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] >= 404 )); then
     # PS0 is expanded just before a command runs. The arithmetic sets variables
     # in this shell and the whole expression expands to nothing.
     if [[ -n ${EPOCHREALTIME:-} ]]; then
-      PS0='${_prodtag_x:$((_prodtag_ran=1,_prodtag_started=${EPOCHREALTIME/[.,]/},0)):0}'${PS0:-}
+      PS0='${_prodtag_x:$((_prodtag_ran=1,_prodtag_armed=1,_prodtag_started=${EPOCHREALTIME/[.,]/},0)):0}'${PS0:-}
     else
-      PS0='${_prodtag_x:$((_prodtag_ran=1,_prodtag_started=SECONDS,0)):0}'${PS0:-}
+      PS0='${_prodtag_x:$((_prodtag_ran=1,_prodtag_armed=1,_prodtag_started=SECONDS,0)):0}'${PS0:-}
     fi
-  else
-    # Bash puts an existing DEBUG trap back when a sourced file or a function
-    # ends, so the first prompt installs this one, in front of the existing one.
-    _prodtag_last='_prodtag_trap=$(trap -p DEBUG)
-      _prodtag_trap=${_prodtag_trap#trap -- }
-      eval "_prodtag_trap=${_prodtag_trap% DEBUG}"
-      trap "_prodtag_preexec \"\$_\"${_prodtag_trap:+; $_prodtag_trap}" DEBUG
-      unset _prodtag_trap
-      _prodtag_last="_prodtag_armed=1"
-      _prodtag_armed=1'
+    _prodtag_arm=
   fi
+  # Bash puts an existing DEBUG trap back when a sourced file or a function
+  # ends, so the first prompt installs this one, in front of the existing one.
+  _prodtag_last='_prodtag_trap=$(trap -p DEBUG)
+    _prodtag_trap=${_prodtag_trap#trap -- }
+    eval "_prodtag_trap=${_prodtag_trap% DEBUG}"
+    trap "_prodtag_preexec \"\$_\"${_prodtag_trap:+; $_prodtag_trap}" DEBUG
+    unset _prodtag_trap
+    _prodtag_last=$_prodtag_arm
+    eval "$_prodtag_arm"'
   # First, so $? is still the command's own exit code.
-  case "$(declare -p PROMPT_COMMAND 2>/dev/null)" in
-    'declare -a'*) PROMPT_COMMAND=(_prodtag_prompt "${PROMPT_COMMAND[@]}") ;;
+  # Bash before 5.1 runs only the first entry of an array.
+  case "$(( BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] >= 501 )) $(declare -p PROMPT_COMMAND 2>/dev/null)" in
+    '1 declare -a'*) PROMPT_COMMAND=(_prodtag_prompt "${PROMPT_COMMAND[@]}" 'eval "$_prodtag_last"') ;;
     *)
       _prodtag_rest=${PROMPT_COMMAND:-}
       while [[ $_prodtag_rest == *[[:space:]\;] ]]; do _prodtag_rest=${_prodtag_rest%?}; done
-      PROMPT_COMMAND="_prodtag_prompt${_prodtag_rest:+; $_prodtag_rest}${_prodtag_last:+; eval \"\$_prodtag_last\"}"
+      PROMPT_COMMAND="_prodtag_prompt${_prodtag_rest:+; $_prodtag_rest}; eval \"\$_prodtag_last\""
       ;;
   esac
   unset _prodtag_rest

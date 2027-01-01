@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -213,5 +214,32 @@ func TestPausedFilterLaunchesNothing(t *testing.T) {
 		if calls := commandsOf(session(t, 0, shell.executable, shell.script, "prodtag-filter 1\n", "", "echo a", "false")); len(calls) != 0 {
 			t.Errorf("%s launched %q", shell.name, calls)
 		}
+	}
+}
+
+// A command kept out of history leaves the previous one at the end of it. Its
+// result must not be pinned on that command, but a repeated command, which
+// ignoreboth also leaves out, still counts.
+func TestBashIgnoresCommandsKeptOutOfHistory(t *testing.T) {
+	filter := "prodtag-filter 1\nfail\t0\tmake build\nok\t0\tmake build\nok\t0\tmb\n"
+	setup := "HISTCONTROL=ignoreboth\nmake() { return ${code:-0}; }\nshopt -s expand_aliases\nalias mb='make build'"
+	for _, shell := range targets(t) {
+		if shell.script != "prodtag.bash" {
+			continue
+		}
+		t.Run(shell.name, func(t *testing.T) {
+			calls := session(t, 5, shell.executable, shell.script, filter, setup,
+				"make build", " false", "make build", "make build >/dev/null", "mb", " false", "mb", "set +o history", "false")
+			got := []string{}
+			for _, call := range calls {
+				fields := strings.Split(call, "|")
+				got = append(got, fields[2]+"="+fields[4])
+			}
+			slices.Sort(got)
+			want := []string{"make build >/dev/null=0", "make build=0", "make build=0", "mb=0", "mb=0"}
+			if !slices.Equal(got, want) {
+				t.Errorf("reported %q, want %q", got, want)
+			}
+		})
 	}
 }
