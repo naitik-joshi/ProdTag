@@ -1,14 +1,14 @@
+// Package agentmgr controls the background agent from other processes.
 package agentmgr
 
 import (
 	"ProdTag/internal/agentipc"
 	"ProdTag/internal/core"
+	"ProdTag/internal/runtimefiles"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -19,111 +19,95 @@ func Status() (agentipc.AgentStatus, error) {
 	if err != nil {
 		return agentipc.AgentStatus{}, err
 	}
-	status := inspect(paths)
+	status := agentipc.AgentStatus{State: agentipc.StateStopped}
+	if live, err := agentipc.Ping(paths.AgentEndpoint); err == nil && live != nil {
+		status = *live
+		// An agent from an older version reports no state.
+		status.Running, status.State = true, agentipc.StateRunning
+	} else {
+		status.HotkeysSupported, status.HotkeysMessage = core.HotkeyCapability()
+		status.Playback = core.GetPlaybackStatus()
+		if pid := lockedPID(paths); pid != 0 {
+			status.State, status.PID = agentipc.StateUnresponsive, pid
+		}
+	}
+	if status.Hotkeys == nil {
+		status.Hotkeys = []agentipc.HotkeyStatus{}
+	}
+	status.Installed = runtimefiles.Installed(paths)
 	status.LaunchAtLogin, _ = LaunchAtLoginStatus(paths)
 	return status, nil
 }
 
-func inspect(paths core.AppDataPaths) agentipc.AgentStatus {
-	hotkeysSupported, hotkeysMessage := platformHotkeyCapability()
-	status := agentipc.AgentStatus{Supported: true, Platform: runtime.GOOS, IPCSupported: true, StartupSupported: true, Endpoint: paths.AgentEndpoint, FallbackAvailable: true, Playback: core.GetPlaybackStatus(), HotkeysSupported: hotkeysSupported, HotkeysMessage: hotkeysMessage, Hotkeys: []agentipc.HotkeyStatus{}}
-	if info, err := os.Stat(paths.AgentBinary); err == nil && !info.IsDir() {
-		status.AgentInstalled = true
+// lockedPID returns the PID of a live agent, or 0. Only the process holding
+// the kernel lock counts, so a stale file or a reused PID is never mistaken
+// for an agent.
+func lockedPID(paths core.AppDataPaths) int {
+	if _, err := os.Stat(paths.AgentLockFile); err != nil {
+		return 0
 	}
-	if live, err := agentipc.Ping(paths.AgentEndpoint); err == nil && live != nil {
-		live.AgentInstalled = status.AgentInstalled
-		return *live
+	lock, err := core.TryLock(paths.AgentLockFile)
+	if lock != nil {
+		lock.Release()
+		return 0
 	}
-	data, err := os.ReadFile(paths.AgentLockFile)
-	if errors.Is(err, os.ErrNotExist) {
-		status.LockState = "missing"
-		return status
-	}
-	pid, parseErr := strconv.Atoi(strings.TrimSpace(string(data)))
-	status.PID = pid
-	if err != nil || parseErr != nil || pid <= 0 || !processAlive(pid) {
-		status.LockState = "stale"
-	} else {
-		status.LockState = "unreachable"
-	}
-	return status
-}
-
-func platformHotkeyCapability() (bool, string) {
-	if runtime.GOOS == "linux" && os.Getenv("WAYLAND_DISPLAY") != "" && os.Getenv("DISPLAY") == "" {
-		return false, "Global hotkeys require X11; this Wayland session is unsupported."
-	}
-	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" || runtime.GOOS == "linux" {
-		return true, "Global hotkeys are supported when the OS grants registration permission."
-	}
-	return false, "Global hotkeys are unavailable on this platform."
-}
-
-func Install() (agentipc.AgentStatus, error) {
-	if err := core.EnsureAppData(); err != nil {
-		return agentipc.AgentStatus{}, err
-	}
-	paths, err := core.GetAppDataPaths()
 	if err != nil {
-		return agentipc.AgentStatus{}, err
+		return 0
 	}
-	if err := installAgentBinary(paths); err != nil {
-		return agentipc.AgentStatus{}, err
-	}
-	return Status()
+	data, _ := os.ReadFile(paths.AgentLockFile)
+	pid, _ := strconv.Atoi(strings.TrimSpace(string(data)))
+	return pid
 }
 
+// Start launches the agent if needed, installing it on first use.
 func Start() (agentipc.AgentStatus, error) {
 	paths, err := core.GetAppDataPaths()
 	if err != nil {
 		return agentipc.AgentStatus{}, err
 	}
-	if live, err := agentipc.Ping(paths.AgentEndpoint); err == nil && live != nil {
+	if _, err := agentipc.Ping(paths.AgentEndpoint); err == nil {
 		return Status()
 	}
-	if info, err := os.Stat(paths.AgentBinary); err != nil || info.IsDir() {
-		if _, err := Install(); err != nil {
+	if !runtimefiles.Installed(paths) || runtimefiles.Outdated(paths) {
+		if err := runtimefiles.Install(paths); err != nil {
 			return agentipc.AgentStatus{}, err
 		}
 	}
 	cmd := exec.Command(paths.AgentBinary, "run")
 	configureDetached(cmd)
 	if err := cmd.Start(); err != nil {
-		return agentipc.AgentStatus{}, fmt.Errorf("start agent: %w", err)
+		return agentipc.AgentStatus{}, fmt.Errorf("start the background agent: %w", err)
 	}
-	_ = cmd.Process.Release()
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		if _, err := agentipc.Ping(paths.AgentEndpoint); err == nil {
-			return Status()
-		}
-		time.Sleep(50 * time.Millisecond)
+	go func() { _ = cmd.Wait() }()
+	if !waitUntil(5*time.Second, func() bool { _, err := agentipc.Ping(paths.AgentEndpoint); return err == nil }) {
+		return agentipc.AgentStatus{}, errors.New("the background agent did not start in time; try again")
 	}
-	status, statusErr := Status()
-	if statusErr != nil {
-		return agentipc.AgentStatus{}, statusErr
-	}
-	return status, fmt.Errorf("agent did not become reachable within 3 seconds")
+	return Status()
 }
 
+// Stop asks the agent to quit and waits until it is gone. An agent that no
+// longer answers is ended by PID.
 func Stop() (agentipc.AgentStatus, error) {
 	paths, err := core.GetAppDataPaths()
 	if err != nil {
 		return agentipc.AgentStatus{}, err
 	}
-	_, err = agentipc.Send(paths.AgentEndpoint, agentipc.NewRequest("shutdown"), time.Second)
-	if err != nil && !errors.Is(err, agentipc.ErrUnavailable) {
-		return agentipc.AgentStatus{}, err
+	_, _ = agentipc.Send(paths.AgentEndpoint, agentipc.NewRequest(agentipc.OpShutdown), time.Second)
+	gone := func() bool {
+		_, err := agentipc.Ping(paths.AgentEndpoint)
+		return err != nil && lockedPID(paths) == 0
 	}
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		if _, err := agentipc.Ping(paths.AgentEndpoint); err != nil {
-			break
+	if !waitUntil(2*time.Second, gone) {
+		if process, err := os.FindProcess(lockedPID(paths)); err == nil && process.Pid > 0 {
+			_ = process.Kill()
 		}
-		time.Sleep(40 * time.Millisecond)
+		if !waitUntil(2*time.Second, gone) {
+			return agentipc.AgentStatus{}, errors.New("the background agent did not stop")
+		}
 	}
 	return Status()
 }
+
 func Restart() (agentipc.AgentStatus, error) {
 	if _, err := Stop(); err != nil {
 		return agentipc.AgentStatus{}, err
@@ -131,21 +115,54 @@ func Restart() (agentipc.AgentStatus, error) {
 	return Start()
 }
 
-func Request(op string, value *bool) (agentipc.AgentStatus, error) {
+// Sync upgrades installed runtime files after an app update and restarts the
+// agent if it was running. It never installs anything the user has not set up.
+func Sync() error {
+	paths, err := core.GetAppDataPaths()
+	if err != nil {
+		return err
+	}
+	if !runtimefiles.Installed(paths) || !runtimefiles.Outdated(paths) {
+		return nil
+	}
+	_, pingErr := agentipc.Ping(paths.AgentEndpoint)
+	if err := runtimefiles.Install(paths); err != nil {
+		return err
+	}
+	if pingErr == nil {
+		_, err = Restart()
+	}
+	return err
+}
+
+// Request sends an operation and returns the resulting status.
+func Request(op string) (agentipc.AgentStatus, error) {
 	paths, err := core.GetAppDataPaths()
 	if err != nil {
 		return agentipc.AgentStatus{}, err
 	}
-	request := agentipc.NewRequest(op)
-	request.Value = value
-	response, err := agentipc.Send(paths.AgentEndpoint, request, time.Second)
-	if err != nil {
+	if _, err := agentipc.Send(paths.AgentEndpoint, agentipc.NewRequest(op), time.Second); err != nil {
 		return agentipc.AgentStatus{}, err
 	}
-	if response.Status != nil {
-		return *response.Status, nil
-	}
 	return Status()
+}
+
+// Emit hands an event to the agent.
+func Emit(event core.TerminalEvent) (core.RuleMatchResult, error) {
+	paths, err := core.GetAppDataPaths()
+	if err != nil {
+		return core.RuleMatchResult{}, err
+	}
+	request := agentipc.NewRequest(agentipc.OpEmit)
+	request.Event = event
+	response, err := agentipc.Send(paths.AgentEndpoint, request, 2*time.Second)
+	if err != nil {
+		return core.RuleMatchResult{}, err
+	}
+	if response.Result == nil {
+		return core.RuleMatchResult{}, errors.New("the agent returned no result")
+	}
+	return *response.Result, nil
 }
 
 func SetLaunchAtLogin(enabled bool) (agentipc.AgentStatus, error) {
@@ -153,59 +170,27 @@ func SetLaunchAtLogin(enabled bool) (agentipc.AgentStatus, error) {
 	if err != nil {
 		return agentipc.AgentStatus{}, err
 	}
-	if enabled {
-		if info, err := os.Stat(paths.AgentBinary); err != nil || info.IsDir() {
-			if _, err := Install(); err != nil {
-				return agentipc.AgentStatus{}, err
-			}
+	if enabled && !runtimefiles.Installed(paths) {
+		if err := runtimefiles.Install(paths); err != nil {
+			return agentipc.AgentStatus{}, err
 		}
 	}
 	if err := setLaunchAtLogin(paths, enabled); err != nil {
 		return agentipc.AgentStatus{}, err
 	}
-	snapshot, err := core.LoadConfigSnapshot()
-	if err == nil {
-		snapshot.Config.LaunchAgentAtLogin = enabled
-		_, err = core.SaveConfig(snapshot.Config)
-	}
-	if err != nil {
+	if _, err := core.UpdateConfig(func(c *core.AppConfig) error { c.LaunchAgentAtLogin = enabled; return nil }); err != nil {
 		return agentipc.AgentStatus{}, err
 	}
 	return Status()
 }
 
-func installAgentBinary(paths core.AppDataPaths) error {
-	root, err := findProjectRoot()
-	if err != nil {
-		return fmt.Errorf("locate development agent source: %w", err)
-	}
-	tmp := paths.AgentBinary + ".tmp"
-	cmd := exec.Command("go", "build", "-o", tmp, "./cmd/prodtag-agent")
-	cmd.Dir = root
-	configureHidden(cmd)
-	if output, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("build agent: %w: %s", err, output)
-	}
-	if err := os.Chmod(tmp, 0o755); err != nil {
-		return err
-	}
-	return os.Rename(tmp, paths.AgentBinary)
-}
-
-func findProjectRoot() (string, error) {
-	cwd, err := os.Getwd()
-	if err != nil {
-		return "", err
-	}
-	for current := cwd; ; current = filepath.Dir(current) {
-		if _, err := os.Stat(filepath.Join(current, "go.mod")); err == nil {
-			return current, nil
+func waitUntil(limit time.Duration, done func() bool) bool {
+	deadline := time.Now().Add(limit)
+	for !done() {
+		if time.Now().After(deadline) {
+			return false
 		}
-		parent := filepath.Dir(current)
-		if parent == current {
-			break
-		}
-		current = parent
+		time.Sleep(25 * time.Millisecond)
 	}
-	return "", errors.New("go.mod not found")
+	return true
 }
