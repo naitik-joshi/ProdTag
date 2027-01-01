@@ -1,141 +1,178 @@
-import {useEffect, useMemo, useState} from 'react';
-import {Gauge, Keyboard, Music2, Plug, Settings, SlidersHorizontal} from 'lucide-react';
-import {LoadConfig, SaveConfig} from '../wailsjs/go/main/App';
-import {core as wailsModels} from '../wailsjs/go/models';
-import {PageHeader} from './components/PageHeader';
-import {Sidebar} from './components/Sidebar';
-import {LoadingState} from './components/LoadingState';
-import {DashboardPage} from './pages/DashboardPage';
-import {HotkeysPage} from './pages/HotkeysPage';
-import {IntegrationsPage} from './pages/IntegrationsPage';
-import {RulesPage} from './pages/RulesPage';
-import {SettingsPage} from './pages/SettingsPage';
-import {SoundsPage} from './pages/SoundsPage';
-import {AppConfig, ConfigSnapshot, LoadState, PageKey, pages} from './types/app';
+import {Component, ReactNode, useEffect, useRef, useState} from 'react';
+import {AudioLines, CircleCheck, House, Keyboard, Music2, Settings as Cog, Terminal, TriangleAlert, Workflow, X} from 'lucide-react';
+import {OnFileDrop, OnFileDropOff} from '../wailsjs/runtime/runtime';
+import {Logo} from './components/Logo';
+import {Button, Spinner} from './components/ui';
+import {AppProvider, Page, useApp} from './lib/app';
+import {cx, errorText} from './lib/format';
+import {Home} from './pages/Home';
+import {Hotkeys} from './pages/Hotkeys';
+import {Rules} from './pages/Rules';
+import {Settings} from './pages/Settings';
+import {Sounds} from './pages/Sounds';
+import {Terminals} from './pages/Terminals';
 
-function App() {
-  const [activePage, setActivePage] = useState<PageKey>('dashboard');
-  const [snapshot, setSnapshot] = useState<ConfigSnapshot | null>(null);
-  const [draftConfig, setDraftConfig] = useState<AppConfig | null>(null);
-  const [loadState, setLoadState] = useState<LoadState>('loading');
-  const [message, setMessage] = useState('Loading ProdTag...');
+const pages: {id: Page; label: string; icon: ReactNode; view: () => ReactNode}[] = [
+  {id: 'home', label: 'Home', icon: <House size={16} />, view: () => <Home />},
+  {id: 'sounds', label: 'Sounds', icon: <Music2 size={16} />, view: () => <Sounds />},
+  {id: 'rules', label: 'Rules', icon: <Workflow size={16} />, view: () => <Rules />},
+  {id: 'terminals', label: 'Terminals', icon: <Terminal size={16} />, view: () => <Terminals />},
+  {id: 'hotkeys', label: 'Hotkeys', icon: <Keyboard size={16} />, view: () => <Hotkeys />},
+  {id: 'settings', label: 'Settings', icon: <Cog size={16} />, view: () => <Settings />},
+];
+
+export default function App() {
+  return (
+    <CrashGuard>
+      <AppProvider fallback={(problem, retry) => <Opening title="ProdTag could not open its settings" problem={problem} retry={retry} />}><Shell /></AppProvider>
+    </CrashGuard>
+  );
+}
+
+/** Without this, one rendering error would leave an empty window. */
+class CrashGuard extends Component<{children: ReactNode}, {problem: string}> {
+  state = {problem: ''};
+
+  static getDerivedStateFromError(error: unknown) {
+    return {problem: errorText(error)};
+  }
+
+  render() {
+    if (!this.state.problem) return this.props.children;
+    return <Opening title="This window ran into a problem" problem={`Your sounds and rules are safe. Details: ${this.state.problem}`} retry={() => window.location.reload()} />;
+  }
+}
+
+function Opening({title, problem, retry}: {title: string; problem: string; retry: () => void}) {
+  return (
+    <div className="drag flex h-full flex-col items-center justify-center gap-4 p-8 text-center">
+      <Logo size={56} />
+      {problem ? (
+        <div className="no-drag">
+          <h1 className="text-base font-semibold">{title}</h1>
+          <p className="selectable mx-auto my-3 max-w-[60ch] text-muted">{problem}</p>
+          <Button look="primary" onClick={retry}>Try again</Button>
+        </div>
+      ) : <span className="text-muted"><Spinner /></span>}
+    </div>
+  );
+}
+
+function Shell() {
+  const {page, go} = useApp();
+  const main = useRef<HTMLElement>(null);
 
   useEffect(() => {
-    LoadConfig()
-      .then((loadedSnapshot: ConfigSnapshot) => {
-        setSnapshot(loadedSnapshot);
-        setDraftConfig(loadedSnapshot.config);
-        setLoadState('ready');
-        setMessage('Config loaded');
-      })
-      .catch((error: unknown) => {
-        setLoadState('error');
-        setMessage(error instanceof Error ? error.message : 'Unable to load config');
-      });
+    main.current?.scrollTo(0, 0);
+  }, [page]);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey || document.querySelector('dialog[open]')) return;
+      const target = event.key === ',' ? 'settings' : pages[Number(event.key) - 1]?.id;
+      if (!target) return;
+      event.preventDefault();
+      go(target);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [go]);
+
+  return (
+    <div className="flex h-full">
+      <Sidebar />
+      <main ref={main} className="relative min-w-0 flex-1 overflow-y-auto">
+        <div className="drag sticky top-0 z-10 h-7" />
+        <div key={page} className="mx-auto max-w-3xl px-8 pb-10">{pages.find((item) => item.id === page)!.view()}</div>
+      </main>
+      <DropZone />
+      <Toasts />
+    </div>
+  );
+}
+
+function Sidebar() {
+  const {config, info, page, go, shells} = useApp();
+  const connected = shells.some((shell) => shell.connected);
+  const state = !config.listening ? 'Paused' : config.muted ? 'Muted' : connected ? 'Listening' : 'Not connected';
+  return (
+    <aside className={cx('drag flex w-52 shrink-0 flex-col bg-deck px-3 pb-4 text-deck-ink', info.platform === 'darwin' ? 'pt-14' : 'pt-5')}>
+      <div className="mb-6 flex items-center gap-2.5 px-2">
+        <Logo size={26} />
+        <span className="text-[15px] font-semibold tracking-tight">ProdTag</span>
+      </div>
+      <nav aria-label="Main" className="no-drag space-y-0.5">
+        {pages.map((item) => (
+          <button
+            key={item.id} type="button" aria-current={page === item.id ? 'page' : undefined} onClick={() => go(item.id)}
+            className={cx('flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 font-medium transition-colors', page === item.id ? 'bg-deck-raised text-deck-ink [&_svg]:text-accent' : 'text-deck-muted hover:text-deck-ink')}
+          >
+            {item.icon}{item.label}
+          </button>
+        ))}
+      </nav>
+      <button type="button" onClick={() => go('home')} className="no-drag mt-auto flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-[13px] text-deck-muted hover:text-deck-ink">
+        <span aria-hidden className={cx('size-2 rounded-full', state === 'Listening' ? 'bg-[#63c995]' : 'bg-accent')} />{state}
+      </button>
+    </aside>
+  );
+}
+
+/** Accepts audio files dropped anywhere, on any page. */
+function DropZone() {
+  const {importFiles} = useApp();
+  const [over, setOver] = useState(false);
+
+  useEffect(() => {
+    OnFileDrop((_x, _y, paths) => {
+      setOver(false);
+      void importFiles(paths);
+    }, false);
+    return () => OnFileDropOff();
+  }, [importFiles]);
+
+  useEffect(() => {
+    const enter = (event: DragEvent) => {
+      if (event.dataTransfer?.types.includes('Files')) setOver(true);
+    };
+    // relatedTarget is empty only when the pointer leaves the window.
+    const leave = (event: DragEvent) => {
+      if (!event.relatedTarget) setOver(false);
+    };
+    const drop = () => setOver(false);
+    window.addEventListener('dragenter', enter);
+    window.addEventListener('dragleave', leave);
+    window.addEventListener('drop', drop);
+    return () => {
+      window.removeEventListener('dragenter', enter);
+      window.removeEventListener('dragleave', leave);
+      window.removeEventListener('drop', drop);
+    };
   }, []);
 
-  const hasUnsavedChanges = useMemo(() => {
-    if (!snapshot || !draftConfig) {
-      return false;
-    }
-
-    return JSON.stringify(snapshot.config) !== JSON.stringify(draftConfig);
-  }, [draftConfig, snapshot]);
-
-  function updateDraft(patch: Partial<AppConfig>) {
-    setDraftConfig((current) => current ? {...current, ...patch} : current);
-  }
-
-  function handleConfigUpdated(nextSnapshot: ConfigSnapshot) {
-    setSnapshot(nextSnapshot);
-    setDraftConfig(nextSnapshot.config);
-    setLoadState('ready');
-    setMessage('Sound library updated');
-  }
-
-  function saveConfig() {
-    if (!draftConfig) {
-      return;
-    }
-
-    setLoadState('saving');
-    setMessage('Saving config...');
-    SaveConfig(draftConfig as unknown as wailsModels.AppConfig)
-      .then((savedSnapshot: ConfigSnapshot) => {
-        setSnapshot(savedSnapshot);
-        setDraftConfig(savedSnapshot.config);
-        setLoadState('ready');
-        setMessage('Config saved');
-      })
-      .catch((error: unknown) => {
-        setLoadState('error');
-        setMessage(error instanceof Error ? error.message : 'Unable to save config');
-      });
-  }
-
-  const config = draftConfig ?? snapshot?.config ?? null;
-  const paths = snapshot?.paths ?? null;
-
+  if (!over) return null;
   return (
-    <div className="app-shell">
-      <Sidebar activePage={activePage} pages={pages} statusMessage={message} onNavigate={setActivePage} />
+    <div className="pointer-events-none fixed inset-3 z-40 flex items-center justify-center rounded-2xl border-2 border-dashed border-accent bg-bg/90">
+      <div className="text-center">
+        <AudioLines size={36} className="mx-auto mb-3 text-accent" />
+        <p className="text-base font-semibold">Drop to add sounds</p>
+      </div>
+    </div>
+  );
+}
 
-      <main className="min-w-0 flex-1 overflow-y-auto">
-        <div className="mx-auto flex min-h-full w-full max-w-6xl flex-col px-8 py-6">
-          <PageHeader
-            title={pageTitle(activePage)}
-            icon={pageHeaderIcon(activePage)}
-            hasUnsavedChanges={hasUnsavedChanges}
-            isSaving={loadState === 'saving'}
-            canSave={Boolean(draftConfig) && hasUnsavedChanges}
-            onSave={saveConfig}
-          />
-
-          {loadState === 'loading' && <LoadingState />}
-          {loadState === 'error' && <ErrorPanel message={message} />}
-          {config && activePage === 'dashboard' && <DashboardPage config={config} paths={paths} />}
-          {config && activePage === 'sounds' && <SoundsPage config={config} onConfigUpdated={handleConfigUpdated} />}
-          {config && activePage === 'rules' && <RulesPage config={config} onConfigUpdated={handleConfigUpdated} />}
-          {config && activePage === 'hotkeys' && <HotkeysPage config={config} onConfigUpdated={handleConfigUpdated} />}
-          {config && activePage === 'integrations' && <IntegrationsPage config={config} />}
-          {config && activePage === 'settings' && (
-            <SettingsPage config={config} paths={paths} updateDraft={updateDraft} onConfigUpdated={handleConfigUpdated} />
-          )}
+function Toasts() {
+  const {toasts, dismissToast} = useApp();
+  return (
+    <div aria-live="polite" className="pointer-events-none fixed bottom-5 right-5 z-50 flex w-80 flex-col gap-2">
+      {toasts.map((toast) => (
+        <div key={toast.id} role={toast.tone === 'bad' ? 'alert' : undefined} className="pointer-events-auto flex items-start gap-2.5 rounded-xl border border-line bg-surface py-2.5 pl-3 pr-2 text-[13px] shadow-float" style={{animation: 'rise 140ms ease-out'}}>
+          {toast.tone === 'good' ? <CircleCheck size={16} className="mt-0.5 shrink-0 text-good" /> : <TriangleAlert size={16} className="mt-0.5 shrink-0 text-bad" />}
+          <span className="selectable min-w-0 flex-1 break-words leading-5">{toast.text}</span>
+          {toast.action && <button type="button" className="rounded-md px-1.5 font-semibold leading-5 hover:bg-sunken" onClick={() => { toast.action!.run(); dismissToast(toast.id); }}>{toast.action.label}</button>}
+          <button type="button" aria-label="Dismiss" className="rounded-md p-0.5 text-muted hover:text-ink" onClick={() => dismissToast(toast.id)}><X size={14} /></button>
         </div>
-      </main>
+      ))}
     </div>
   );
 }
-
-function ErrorPanel({message}: {message: string}) {
-  return (
-    <div className="rounded-lg border border-rose-200 bg-rose-50 p-5 text-rose-950">
-      <div className="font-semibold">Could not open ProdTag config</div>
-      <p className="mt-2 text-sm">{message}</p>
-    </div>
-  );
-}
-
-function pageTitle(page: PageKey) {
-  return pages.find((item) => item.key === page)?.label ?? 'ProdTag';
-}
-
-function pageHeaderIcon(page: PageKey) {
-  const iconProps = {size: 21, strokeWidth: 2};
-  switch (page) {
-    case 'dashboard':
-      return <Gauge {...iconProps} />;
-    case 'sounds':
-      return <Music2 {...iconProps} />;
-    case 'rules':
-      return <SlidersHorizontal {...iconProps} />;
-    case 'hotkeys':
-      return <Keyboard {...iconProps} />;
-    case 'integrations':
-      return <Plug {...iconProps} />;
-    case 'settings':
-      return <Settings {...iconProps} />;
-  }
-}
-
-export default App;
