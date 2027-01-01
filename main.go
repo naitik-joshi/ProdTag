@@ -1,39 +1,63 @@
 package main
 
 import (
+	"ProdTag/internal/bundle"
+	"ProdTag/internal/core"
+	"ProdTag/internal/runtimefiles"
 	"embed"
+	"fmt"
+	"os"
 
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
+	"github.com/wailsapp/wails/v2/pkg/options/linux"
+	"github.com/wailsapp/wails/v2/pkg/options/mac"
+	"github.com/wailsapp/wails/v2/pkg/options/windows"
+	wailsruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
 //go:embed all:frontend/dist
 var assets embed.FS
 
+//go:embed build/appicon.png
+var icon []byte
+
 func main() {
-	// Create an instance of the app structure
+	core.Version = bundle.Version()
+	runtimefiles.Source = bundle.Files()
 	app := NewApp()
 
-	// Create application with options
 	err := wails.Run(&options.App{
-		Title:  "ProdTag",
-		Width:  1024,
-		Height: 768,
-		AssetServer: &assetserver.Options{
-			Assets: assets,
-		},
-		DragAndDrop: &options.DragAndDrop{
-			EnableFileDrop: true,
-		},
-		BackgroundColour: &options.RGBA{R: 27, G: 38, B: 54, A: 1},
+		Title:       "ProdTag",
+		Width:       1080,
+		Height:      740,
+		MinWidth:    820,
+		MinHeight:   560,
+		AssetServer: &assetserver.Options{Assets: assets},
+		DragAndDrop: &options.DragAndDrop{EnableFileDrop: true, DisableWebViewDrop: true},
+		// Shown once the page is ready, so there is no blank flash.
+		StartHidden:      true,
+		BackgroundColour: &options.RGBA{R: 247, G: 245, B: 242, A: 255},
 		OnStartup:        app.startup,
-		Bind: []interface{}{
-			app,
+		OnDomReady:       wailsruntime.WindowShow,
+		SingleInstanceLock: &options.SingleInstanceLock{
+			UniqueId: "com.prodtag.desktop",
+			OnSecondInstanceLaunch: func(options.SecondInstanceData) {
+				wailsruntime.WindowUnminimise(app.ctx)
+				wailsruntime.Show(app.ctx)
+			},
 		},
+		Mac: &mac.Options{
+			TitleBar: mac.TitleBarHiddenInset(),
+			About:    &mac.AboutInfo{Title: "ProdTag " + core.Version, Message: "Plays your producer tag when a command finishes.", Icon: icon},
+		},
+		Windows: &windows.Options{Theme: windows.SystemDefault},
+		Linux:   &linux.Options{Icon: icon, ProgramName: "ProdTag"},
+		Bind:    []interface{}{app},
 	})
-
 	if err != nil {
-		println("Error:", err.Error())
+		fmt.Fprintln(os.Stderr, "ProdTag:", err)
+		os.Exit(1)
 	}
 }
