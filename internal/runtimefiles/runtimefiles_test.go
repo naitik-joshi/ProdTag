@@ -87,3 +87,16 @@ func TestScriptsGetQuotedAbsolutePaths(t *testing.T) {
 		}
 	}
 }
+
+func TestPowerShellQuoteStaysASCII(t *testing.T) {
+	for value, want := range map[string]string{
+		`C:\it's`:        `'C:\it''s'`,
+		`C:\José\bin`:    `('C:\Jos'+[char]0xE9+'\bin')`,
+		"a\u2019b":       `('a'+[char]0x2019+'b')`,
+		"\U0001F3B5.ps1": `(''+[char]0xD83C+''+[char]0xDFB5+'.ps1')`,
+	} {
+		if got := PowerShellQuote(value); got != want {
+			t.Errorf("%q = %s, want %s", value, got, want)
+		}
+	}
+}

@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"unicode/utf16"
 )
 
 // Source holds the prebuilt binaries as agent.gz and helper.gz. Only the
@@ -167,7 +168,28 @@ func renderScript(target string, paths core.AppDataPaths) ([]byte, error) {
 
 func ShellQuote(value string) string { return "'" + strings.ReplaceAll(value, "'", `'\''`) + "'" }
 
-func PowerShellQuote(value string) string { return "'" + strings.ReplaceAll(value, "'", "''") + "'" }
+// PowerShellQuote writes other characters as [char] codes. Windows PowerShell
+// reads scripts in the system's old code page, which would break a path such as
+// C:\Users\José, and PowerShell also takes curly quotes for string ends.
+func PowerShellQuote(value string) string {
+	var quoted strings.Builder
+	ascii := true
+	for _, unit := range utf16.Encode([]rune(value)) {
+		switch {
+		case unit == '\'':
+			quoted.WriteString("''")
+		case unit < 0x80:
+			quoted.WriteByte(byte(unit))
+		default:
+			ascii = false
+			fmt.Fprintf(&quoted, "'+[char]0x%X+'", unit)
+		}
+	}
+	if ascii {
+		return "'" + quoted.String() + "'"
+	}
+	return "('" + quoted.String() + "')"
+}
 
 // buildFromSource supports `wails dev` and tests inside a checkout.
 func buildFromSource(paths core.AppDataPaths) error {
