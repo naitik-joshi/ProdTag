@@ -106,8 +106,9 @@ export function describe(rule: core.RuleRecord): Sentence {
   if (rule.cooldownMs) conditions.push(`at most every ${duration(rule.cooldownMs)}`);
   const outcome = draft.outcome === 'success' ? 'succeeds' : 'fails';
   if (draft.kind !== 'text') return {before: kinds.find((kind) => kind.id === draft.kind)?.subject ?? rule.eventType, outcome, conditions};
-  const before = draft.matchMode === 'exact' ? '' : `a command that ${mode}`;
-  return {before, code: draft.commandPattern, outcome, conditions};
+  const pattern = draft.commandPattern;
+  const shown: Record<string, string> = {startsWith: `${pattern} …`, contains: `… ${pattern} …`, endsWith: `… ${pattern}`, regex: `/${pattern}/`};
+  return {before: '', code: shown[draft.matchMode] ?? pattern, outcome, conditions};
 }
 
 export function targetName(config: core.AppConfig, rule: core.RuleRecord): string | null {

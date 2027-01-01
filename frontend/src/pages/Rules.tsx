@@ -62,12 +62,15 @@ function RuleRow({rule, onEdit, onDuplicate, onDelete}: RowProps) {
     <li className="row row-hover">
       <Toggle on={rule.enabled} label={`${rule.name} is on`} onChange={(on) => void save(ToggleRule(rule.id, on))} />
       <button type="button" className={cx('min-w-0 flex-1 text-left', !rule.enabled && 'opacity-50')} onClick={onEdit}>
-        <div className="truncate">
-          When {before}{before && code && ' '}{code && <code className="code">{code}</code>} <span className={cx('font-semibold', outcome === 'fails' && 'text-bad')}>{outcome}</span>
+        {/* Only the pattern may be cut short, never the outcome. */}
+        <div className="flex items-baseline gap-1">
+          <span className="shrink-0">When {before}</span>
+          {code && <code className="code min-w-0 truncate" title={code}>{code}</code>}
+          <span className={cx('shrink-0 font-semibold', outcome === 'fails' && 'text-bad')}>{outcome}</span>
         </div>
         {details.length > 0 && <div className="truncate text-[13px] text-muted">{details.join(', ')}</div>}
       </button>
-      <span className={cx('w-40 truncate text-right', target ? 'font-medium' : 'text-bad', !rule.enabled && 'opacity-50')} title={target ?? undefined}>{target ?? 'No sound chosen'}</span>
+      <span className={cx('max-w-40 shrink-0 truncate text-right', target ? 'font-medium' : 'text-bad', !rule.enabled && 'opacity-50')} title={target ?? undefined}>{target ?? 'No sound chosen'}</span>
       <PlayButton kind="rule" id={rule.id} name={rule.name} disabled={!target} />
       <Menu
         label={`More for ${rule.name}`}
