@@ -13,29 +13,6 @@ import (
 	"time"
 )
 
-// helper is a stand-in for prodtag-helper that logs its arguments. All tests
-// share it because macOS scans every new executable on its first launch.
-var helper string
-
-func TestMain(m *testing.M) {
-	dir, err := os.MkdirTemp("", "prodtag-shell-test")
-	if err != nil {
-		panic(err)
-	}
-	helper = filepath.Join(dir, "it's helper")
-	// One write per call, so parallel launches cannot interleave.
-	script := "#!/bin/sh\n[ $# = 0 ] && exit\ncall=$(printf '%s|' \"$@\" | tr '\\n' ' ')\nprintf '%s\\n' \"$call\" >>\"$PRODTAG_TEST_LOG\"\n"
-	if err := os.WriteFile(helper, []byte(script), 0o700); err == nil {
-		err = exec.Command(helper).Run()
-	}
-	if err != nil {
-		panic(err)
-	}
-	code := m.Run()
-	os.RemoveAll(dir)
-	os.Exit(code)
-}
-
 // session runs lines in a real interactive shell and returns the arguments of
 // every helper launch. It waits for at least want launches.
 func session(t *testing.T, want int, executable, script, filter, setup string, lines ...string) []string {
@@ -54,9 +31,6 @@ func session(t *testing.T, want int, executable, script, filter, setup string, l
 		t.Fatal(err)
 	}
 	quote := func(value string) string { return "'" + strings.ReplaceAll(value, "'", `'\''`) + "'" }
-	if script == "prodtag.ps1" {
-		quote = func(value string) string { return "'" + strings.ReplaceAll(value, "'", "''") + "'" }
-	}
 	hook := filepath.Join(dir, "hook"+filepath.Ext(script))
 	write(hook, strings.NewReplacer("@PRODTAG_HELPER@", quote(helper), "@PRODTAG_FILTER@", quote(filepath.Join(dir, "filter"))).Replace(string(source)), 0o600)
 	// An earlier session's history must never be replayed.
@@ -75,7 +49,7 @@ func session(t *testing.T, want int, executable, script, filter, setup string, l
 		cmd = exec.CommandContext(ctx, executable, "--noprofile", "--rcfile", filepath.Join(dir, "rc"), "-i")
 	}
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "HOME="+dir, "ZDOTDIR="+dir, "HISTFILE="+filepath.Join(dir, "history"), "HISTCONTROL=ignoredups", "BASH_SILENCE_DEPRECATION_WARNING=1", "TERM=dumb", "PRODTAG_TEST_LOG="+log)
+	cmd.Env = append(os.Environ(), "HOME="+dir, "ZDOTDIR="+dir, "HISTFILE="+filepath.Join(dir, "history"), "HISTCONTROL=ignoredups", "BASH_SILENCE_DEPRECATION_WARNING=1", "TERM=dumb", logVariable+"="+log)
 	cmd.Stdin = strings.NewReader(strings.Join(lines, "\n") + "\nexit 0\n")
 	output, err := cmd.CombinedOutput()
 	if err != nil {
