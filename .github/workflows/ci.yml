@@ -41,7 +41,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev libx11-dev zsh
+          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev libx11-dev xvfb xdotool zsh
 
       # The Go build embeds frontend/dist, so the frontend comes first.
       - name: Build frontend
@@ -62,7 +62,18 @@ jobs:
 
       # Shells that are missing are skipped, so show which ones really ran.
       - name: Shell hooks
+        if: ${{ !cancelled() }}
         run: go test -count=1 -v ./scripts
+
+      # Presses real keys. The tests above ran without a display on purpose: the
+      # agent has to start there too.
+      - name: Hotkeys on X11
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: xvfb-run -a go test -count=1 -v ./internal/hotkeys
+
+      - name: Hotkeys
+        if: ${{ !cancelled() && runner.os != 'Linux' }}
+        run: go test -count=1 -v ./internal/hotkeys
 
       - name: Build agent and helper
         run: go run ./tools/bundle
