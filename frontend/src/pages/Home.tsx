@@ -62,7 +62,7 @@ function Setup() {
   const steps: Step[] = [
     {title: 'Sounds and rules', todo: 'Add six original sounds, with rules for tests, builds and Git.', done: `${plural(config.sounds.length, 'sound')}, ${plural(config.rules.length, 'rule')}.`, ready: config.rules.some((rule) => rule.enabled) && config.sounds.length > 0},
     {title: 'Your terminal', todo: shell ? `Add one line to ${tilde(shell.profilePath, info.home)}. You can undo this at any time.` : 'No supported shell was found on this computer.', done: `${connected?.displayName} is connected.`, ready: Boolean(connected)},
-    {title: 'In the background', todo: 'Keep a tiny agent running after you log in, so sounds play with this window closed.', done: 'Running, and opens when you log in.', ready: agent.running && agent.launchAtLogin},
+    {title: 'In the background', todo: 'Start at login, so sounds play with this window closed.', done: 'Running, and opens when you log in.', ready: agent.running && agent.launchAtLogin},
   ];
   const complete = steps.every((step) => step.ready);
 
@@ -200,10 +200,10 @@ function ActivityRow({record}: {record: core.RecentEventRecord}) {
       <span aria-label={failed ? 'Failed' : 'Succeeded'} title={failed ? `Failed with exit code ${record.event.exitCode ?? 1}` : 'Succeeded'} className={cx('h-4 w-[5px] shrink-0 rounded-full', failed ? 'bg-bad' : 'bg-accent')} />
       <code className="selectable min-w-0 flex-1 truncate font-mono text-[12.5px]" title={record.event.command}>{record.event.command || 'Test event'}</code>
       {length && <span className="shrink-0 text-[13px] tabular-nums text-muted">{length}</span>}
-      <span className={cx('w-44 shrink-0 truncate text-right text-[13px]', problem ? 'text-bad' : !record.playbackStarted && 'text-muted')} title={problem || record.message}>
+      <span className={cx('w-40 shrink-0 truncate text-right text-[13px]', problem ? 'text-bad' : !record.playbackStarted && 'text-muted')} title={problem || record.message}>
         {problem || (record.playbackStarted ? record.soundName : record.message)}
       </span>
-      <time className="w-24 shrink-0 text-right text-[13px] tabular-nums text-muted" dateTime={record.timestamp}>{clock(record.timestamp)}</time>
+      <time className="w-32 shrink-0 whitespace-nowrap text-right text-[13px] tabular-nums text-muted" dateTime={record.timestamp}>{clock(record.timestamp)}</time>
     </li>
   );
 }
