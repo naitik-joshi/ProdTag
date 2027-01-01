@@ -254,7 +254,7 @@ func WriteFileAtomic(path string, data []byte, mode os.FileMode, durable bool) e
 	if err != nil {
 		return fmt.Errorf("write %s: %w", tmp, err)
 	}
-	if err := os.Rename(tmp, path); err != nil {
+	if err := replaceFile(tmp, path); err != nil {
 		return fmt.Errorf("replace %s: %w", path, err)
 	}
 	return nil

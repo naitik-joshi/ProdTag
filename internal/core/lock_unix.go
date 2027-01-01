@@ -27,3 +27,5 @@ func tryLockFile(file *os.File) (bool, error) {
 }
 
 func unlockFile(file *os.File) { _ = syscall.Flock(int(file.Fd()), syscall.LOCK_UN) }
+
+func replaceFile(from, to string) error { return os.Rename(from, to) }

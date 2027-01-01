@@ -2,10 +2,12 @@ package core
 
 import (
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func writeConfigText(t *testing.T, paths AppDataPaths, text string) {
@@ -151,4 +153,22 @@ func TestLockIsExclusiveAndReusable(t *testing.T) {
 		t.Fatalf("lock after release = %v, %v", third, err)
 	}
 	third.Release()
+}
+
+func TestWriteFileAtomicWaitsForReaders(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "filter")
+	if err := WriteFileAtomic(path, []byte("old"), 0o600, false); err != nil {
+		t.Fatal(err)
+	}
+	reader, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.AfterFunc(100*time.Millisecond, func() { _ = reader.Close() })
+	if err := WriteFileAtomic(path, []byte("new"), 0o600, false); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(path); string(data) != "new" {
+		t.Fatalf("content = %q", data)
+	}
 }

@@ -5,6 +5,7 @@ package core
 import (
 	"errors"
 	"os"
+	"time"
 
 	"golang.org/x/sys/windows"
 )
@@ -12,6 +13,20 @@ import (
 // The locked byte sits far past any real content because Windows byte-range
 // locks are mandatory and would otherwise block readers of the PID in the file.
 const lockOffset = 1 << 30
+
+// replaceFile waits for short readers. Windows refuses to replace a file while
+// anyone has it open, such as a shell reading the filter.
+func replaceFile(from, to string) error {
+	deadline := time.Now().Add(500 * time.Millisecond)
+	for {
+		err := os.Rename(from, to)
+		inUse := errors.Is(err, windows.ERROR_ACCESS_DENIED) || errors.Is(err, windows.ERROR_SHARING_VIOLATION)
+		if !inUse || time.Now().After(deadline) {
+			return err
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
 
 func tryLockFile(file *os.File) (bool, error) {
 	overlapped := &windows.Overlapped{Offset: lockOffset}
