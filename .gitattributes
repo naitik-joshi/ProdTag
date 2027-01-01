@@ -1,0 +1,7 @@
+# The shell scripts are embedded in the app and must keep Unix line endings,
+# also when it is built on Windows.
+* text=auto eol=lf
+*.ps1 text eol=lf
+*.png binary
+*.jpg binary
+*.ico binary
