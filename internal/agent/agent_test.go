@@ -7,98 +7,10 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"testing"
-	"time"
 )
 
-func TestSingleInstanceAndStaleLockRecovery(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "agent.lock")
-	if err := os.WriteFile(path, []byte(strconv.Itoa(os.Getpid())), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := acquireLock(path); !errors.Is(err, ErrAlreadyRunning) {
-		t.Fatalf("err=%v", err)
-	}
-	if err := os.WriteFile(path, []byte("99999999"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	old := time.Now().Add(-time.Minute)
-	if err := os.Chtimes(path, old, old); err != nil {
-		t.Fatal(err)
-	}
-	lock, err := acquireLock(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	lock.release()
-	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("lock remains: %v", err)
-	}
-}
-
-func TestAgentEmitOwnsLogAndReloadsConfig(t *testing.T) {
-	isolateAgentDirs(t)
-	if err := core.EnsureAppData(); err != nil {
-		t.Fatal(err)
-	}
-	snapshot, err := core.LoadConfigSnapshot()
-	if err != nil {
-		t.Fatal(err)
-	}
-	snapshot.Config.PlaybackEnabled = false
-	snapshot.Config.Sounds = []core.SoundRecord{{ID: "sound", Name: "Sound", OriginalPath: "/not-played.wav", Status: "ready"}}
-	snapshot.Config.Rules = []core.RuleRecord{{ID: "rule", Name: "Rule", Enabled: true, EventType: "command_success", SoundID: "sound", TargetType: "sound", TargetID: "sound"}}
-	if _, err := core.SaveConfig(snapshot.Config); err != nil {
-		t.Fatal(err)
-	}
-	instance, err := New()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer instance.hotkeys.Close()
-	request := agentipc.NewRequest("emit")
-	request.Event = core.TerminalEvent{EventType: "command_success"}
-	response := instance.handle(request)
-	if !response.OK || response.Result == nil || !response.Result.Matched || response.Result.PlaybackAttempted {
-		t.Fatalf("response=%+v", response)
-	}
-	records, err := core.ReadHandledEventLog(10)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(records) != 1 {
-		t.Fatalf("records=%d", len(records))
-	}
-
-	snapshot, err = core.LoadConfigSnapshot()
-	if err != nil {
-		t.Fatal(err)
-	}
-	snapshot.Config.Listening = false
-	if _, err := core.SaveConfig(snapshot.Config); err != nil {
-		t.Fatal(err)
-	}
-	reload := instance.handle(agentipc.NewRequest("reload"))
-	if !reload.OK || reload.Status == nil || reload.Status.Listening {
-		t.Fatalf("reload=%+v", reload)
-	}
-}
-
-func TestStopPlaybackRequestWithoutPlayback(t *testing.T) {
-	isolateAgentDirs(t)
-	instance, err := New()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer instance.hotkeys.Close()
-	response := instance.handle(agentipc.NewRequest("stop_playback"))
-	if !response.OK {
-		t.Fatalf("response=%+v", response)
-	}
-}
-
-func isolateAgentDirs(t *testing.T) {
+func newTestAgent(t *testing.T) *Agent {
 	t.Helper()
 	root := t.TempDir()
 	switch runtime.GOOS {
@@ -109,5 +21,86 @@ func isolateAgentDirs(t *testing.T) {
 		t.Setenv("XDG_DATA_HOME", filepath.Join(root, "data"))
 	default:
 		t.Setenv("HOME", root)
+	}
+	_, err := core.UpdateConfig(func(c *core.AppConfig) error {
+		c.Sounds = []core.SoundRecord{{ID: "s", Name: "Sound", OriginalPath: "/not-played.wav"}}
+		c.Rules = []core.RuleRecord{{ID: "r", Name: "Rule", Enabled: true, EventType: "command_success", TargetType: "sound", TargetID: "s"}}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	instance, err := New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(instance.hotkeys.Close)
+	return instance
+}
+
+func TestSingleInstance(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "agent.lock")
+	// A PID left by a crash, even one now used by another live process, must
+	// not stop a new agent from starting.
+	if err := os.WriteFile(path, []byte("1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := acquireLock(path)
+	if err != nil {
+		t.Fatalf("stale lock blocked startup: %v", err)
+	}
+	if _, err := acquireLock(path); !errors.Is(err, ErrAlreadyRunning) {
+		t.Fatalf("second agent: %v", err)
+	}
+	lock.Release()
+}
+
+func TestAgentHandlesEventsAndSeesConfigChanges(t *testing.T) {
+	agent := newTestAgent(t)
+	played := 0
+	agent.engine.Play = func(string, bool, int) error { played++; return nil }
+	emit := func() *core.RuleMatchResult {
+		request := agentipc.NewRequest(agentipc.OpEmit)
+		exit := 0
+		request.Event = core.TerminalEvent{Command: "ls", ExitCode: &exit}
+		response := agent.handle(request)
+		if !response.OK || response.Result == nil {
+			t.Fatalf("response = %+v", response)
+		}
+		return response.Result
+	}
+	if result := emit(); !result.PlaybackStarted || played != 1 {
+		t.Fatalf("result = %+v, played %d", result, played)
+	}
+	if _, err := core.UpdateConfig(func(c *core.AppConfig) error { c.Listening = false; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if result := emit(); result.Matched || played != 1 {
+		t.Fatalf("paused agent still played: %+v", result)
+	}
+}
+
+func TestHotkeyTogglesAreSaved(t *testing.T) {
+	agent := newTestAgent(t)
+	for _, want := range []bool{false, true} {
+		agent.handleHotkey("toggleListening")
+		agent.handleHotkey("toggleMute")
+		snapshot, err := core.LoadConfigSnapshot()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if snapshot.Config.Listening != want || snapshot.Config.Muted != !want {
+			t.Fatalf("listening=%t muted=%t, want %t/%t", snapshot.Config.Listening, snapshot.Config.Muted, want, !want)
+		}
+	}
+}
+
+func TestStatusAndUnknownOperation(t *testing.T) {
+	agent := newTestAgent(t)
+	if response := agent.handle(agentipc.NewRequest(agentipc.OpStatus)); !response.OK || response.Status.PID != os.Getpid() || len(response.Status.Hotkeys) != 4 {
+		t.Fatalf("status = %+v", response.Status)
+	}
+	if response := agent.handle(agentipc.NewRequest("dance")); response.OK || response.Error == "" {
+		t.Fatalf("response = %+v", response)
 	}
 }

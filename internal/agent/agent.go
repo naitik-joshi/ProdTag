@@ -1,3 +1,5 @@
+// Package agent is ProdTag's background process: it receives finished commands
+// from the shell helper, plays sounds and owns the global hotkeys.
 package agent
 
 import (
@@ -5,26 +7,29 @@ import (
 	"ProdTag/internal/core"
 	"ProdTag/internal/hotkeys"
 	"errors"
-	"net"
+	"fmt"
 	"os"
-	"runtime"
+	"reflect"
 	"sync"
 	"time"
 )
 
+var ErrAlreadyRunning = errors.New("the ProdTag agent is already running")
+
 type Agent struct {
-	mu                sync.Mutex
-	paths             core.AppDataPaths
-	config            core.AppConfig
-	configModTime     time.Time
-	listeningOverride *bool
-	mutedOverride     *bool
-	selector          *core.RuntimeTargetSelector
-	hotkeys           hotkeys.Manager
-	hotkeyStatuses    []agentipc.HotkeyStatus
-	startedAt         string
-	shutdown          chan struct{}
-	shutdownOnce      sync.Once
+	paths     core.AppDataPaths
+	engine    *core.Engine
+	hotkeys   hotkeys.Manager
+	startedAt string
+
+	mu       sync.Mutex
+	config   core.AppConfig
+	loaded   bool
+	modified time.Time
+	size     int64
+
+	shutdown     chan struct{}
+	shutdownOnce sync.Once
 }
 
 func New() (*Agent, error) {
@@ -35,13 +40,14 @@ func New() (*Agent, error) {
 	if err != nil {
 		return nil, err
 	}
-	agent := &Agent{paths: paths, selector: core.NewRuntimeTargetSelector(nil), startedAt: time.Now().UTC().Format(time.RFC3339Nano), shutdown: make(chan struct{})}
-	if err := agent.reloadConfig(true); err != nil {
+	agent := &Agent{paths: paths, engine: core.NewEngine(core.NewMemoryStore()), startedAt: time.Now().UTC().Format(time.RFC3339), shutdown: make(chan struct{})}
+	if _, err := agent.currentConfig(); err != nil {
 		return nil, err
 	}
 	return agent, nil
 }
 
+// Run serves requests until a shutdown request arrives.
 func Run() error {
 	if err := core.EnsureAppData(); err != nil {
 		return err
@@ -54,179 +60,120 @@ func Run() error {
 	if err != nil {
 		return err
 	}
-	defer lock.release()
+	defer lock.Release()
 	agent, err := New()
 	if err != nil {
 		return err
 	}
-	listener, err := agentipc.Listen(agent.paths.AgentEndpoint)
+	listener, err := agentipc.Listen(paths.AgentEndpoint)
 	if err != nil {
 		return err
 	}
 	defer func() {
 		_ = listener.Close()
-		agentipc.Cleanup(agent.paths.AgentEndpoint)
+		agentipc.Cleanup(paths.AgentEndpoint)
 		agent.hotkeys.Close()
 		_ = core.StopPlayback()
 	}()
 	return agentipc.Serve(listener, agent.shutdown, agent.handle)
 }
 
+// acquireLock retries briefly because a status check may hold the lock for a
+// moment while testing whether an agent is alive.
+func acquireLock(path string) (*core.FileLock, error) {
+	for attempt := 0; attempt < 5; attempt++ {
+		lock, err := core.TryLock(path)
+		if err != nil {
+			return nil, err
+		}
+		if lock != nil {
+			if err := lock.WriteString(fmt.Sprintln(os.Getpid())); err != nil {
+				lock.Release()
+				return nil, err
+			}
+			return lock, nil
+		}
+		time.Sleep(40 * time.Millisecond)
+	}
+	return nil, ErrAlreadyRunning
+}
+
 func (agent *Agent) handle(request agentipc.Request) agentipc.Response {
 	switch request.Op {
-	case "status", "ping":
-		_ = agent.reloadConfig(false)
-		status := agent.status()
-		return agentipc.Response{OK: true, Status: &status}
-	case "emit":
-		if err := agent.reloadConfig(false); err != nil {
+	case agentipc.OpStatus, agentipc.OpReload:
+		if _, err := agent.currentConfig(); err != nil {
 			return failure(err)
 		}
-		config := agent.effectiveConfig()
-		result, err := core.HandleTerminalEventWithResolver(config, request.Event, core.StartPlayback, core.AppendHandledEventLog, agent.selector.Resolve)
+		return agent.statusResponse()
+	case agentipc.OpEmit:
+		config, err := agent.currentConfig()
+		if err != nil {
+			return failure(err)
+		}
+		result, err := agent.engine.Handle(config, request.Event)
 		if err != nil {
 			return failure(err)
 		}
 		return agentipc.Response{OK: true, Result: &result}
-	case "stop_playback":
+	case agentipc.OpStopPlayback:
 		if err := core.StopPlayback(); err != nil {
 			return failure(err)
 		}
-		status := agent.status()
-		return agentipc.Response{OK: true, Status: &status}
-	case "reload":
-		if err := agent.reloadConfig(true); err != nil {
-			return failure(err)
-		}
-		status := agent.status()
-		return agentipc.Response{OK: true, Status: &status}
-	case "set_listening":
-		if request.Value == nil {
-			return failure(errors.New("listening value is required"))
-		}
-		agent.mu.Lock()
-		value := *request.Value
-		agent.listeningOverride = &value
-		agent.mu.Unlock()
-		status := agent.status()
-		return agentipc.Response{OK: true, Status: &status}
-	case "set_muted":
-		if request.Value == nil {
-			return failure(errors.New("muted value is required"))
-		}
-		agent.mu.Lock()
-		value := *request.Value
-		agent.mutedOverride = &value
-		agent.mu.Unlock()
-		status := agent.status()
-		return agentipc.Response{OK: true, Status: &status}
-	case "shutdown":
+		return agent.statusResponse()
+	case agentipc.OpShutdown:
 		agent.shutdownOnce.Do(func() { close(agent.shutdown) })
 		return agentipc.Response{OK: true}
-	default:
-		return failure(errors.New("unsupported agent operation"))
 	}
+	return failure(fmt.Errorf("unsupported agent operation %q", request.Op))
 }
 
-func failure(err error) agentipc.Response { return agentipc.Response{OK: false, Error: err.Error()} }
+func failure(err error) agentipc.Response { return agentipc.Response{Error: err.Error()} }
 
-func (agent *Agent) reloadConfig(force bool) error {
-	info, err := os.Stat(agent.paths.ConfigFile)
-	if err != nil {
-		return err
-	}
+// currentConfig returns the config on disk, re-reading it only when the file
+// changed. There is no polling: an idle agent does nothing.
+func (agent *Agent) currentConfig() (core.AppConfig, error) {
 	agent.mu.Lock()
-	unchanged := !force && !info.ModTime().After(agent.configModTime)
-	agent.mu.Unlock()
-	if unchanged {
-		return nil
+	defer agent.mu.Unlock()
+	info, err := os.Stat(agent.paths.ConfigFile)
+	if err == nil && agent.loaded && info.ModTime().Equal(agent.modified) && info.Size() == agent.size {
+		return agent.config, nil
 	}
 	snapshot, err := core.LoadConfigSnapshot()
 	if err != nil {
-		return err
+		return core.AppConfig{}, err
 	}
-	if err := core.ValidateHotkeySettings(snapshot.Config.Hotkeys); err != nil {
-		return err
+	if info != nil {
+		agent.modified, agent.size = info.ModTime(), info.Size()
 	}
-	agent.mu.Lock()
-	agent.config = snapshot.Config
-	agent.configModTime = info.ModTime()
-	agent.listeningOverride = nil
-	agent.mutedOverride = nil
-	agent.mu.Unlock()
-	statuses := agent.hotkeys.Register(snapshot.Config.Hotkeys, agent.handleHotkey)
-	agent.mu.Lock()
-	agent.hotkeyStatuses = statuses
-	agent.mu.Unlock()
-	return nil
+	if !agent.loaded || !reflect.DeepEqual(agent.config.Hotkeys, snapshot.Config.Hotkeys) {
+		agent.hotkeys.Register(snapshot.Config.Hotkeys, agent.handleHotkey)
+	}
+	agent.config, agent.loaded = snapshot.Config, true
+	return agent.config, nil
 }
 
-func (agent *Agent) effectiveConfig() core.AppConfig {
-	agent.mu.Lock()
-	defer agent.mu.Unlock()
-	config := agent.config
-	if agent.listeningOverride != nil {
-		config.Listening = *agent.listeningOverride
-	}
-	if agent.mutedOverride != nil {
-		config.Muted = *agent.mutedOverride
-	}
-	return config
+func (agent *Agent) statusResponse() agentipc.Response {
+	supported, message := hotkeys.Capability()
+	return agentipc.Response{OK: true, Status: &agentipc.AgentStatus{
+		Running: true, State: agentipc.StateRunning, PID: os.Getpid(), Version: core.Version, StartedAt: agent.startedAt,
+		HotkeysSupported: supported, HotkeysMessage: message, Hotkeys: agent.hotkeys.Statuses(), Playback: core.GetPlaybackStatus(),
+	}}
 }
 
-func (agent *Agent) status() agentipc.AgentStatus {
-	config := agent.effectiveConfig()
-	agent.mu.Lock()
-	statuses := append([]agentipc.HotkeyStatus(nil), agent.hotkeyStatuses...)
-	updatedAt := agent.config.UpdatedAt
-	agent.mu.Unlock()
-	supported, hotkeyMessage := hotkeys.Capability()
-	return agentipc.AgentStatus{Supported: true, Platform: runtime.GOOS, IPCSupported: true, StartupSupported: true, Running: true, PID: os.Getpid(), LockState: "running", Endpoint: agent.paths.AgentEndpoint, IPCReachable: true, StartedAt: agent.startedAt, Listening: config.Listening, Muted: config.Muted, ConfigUpdatedAt: updatedAt, HotkeysSupported: supported, HotkeysMessage: hotkeyMessage, Hotkeys: statuses, FallbackAvailable: true, Playback: core.GetPlaybackStatus()}
-}
-
+// handleHotkey saves toggles to config, so the app, the shells and the agent
+// always agree on whether ProdTag is paused or muted.
 func (agent *Agent) handleHotkey(action string) {
 	switch action {
 	case "stopAudio":
 		_ = core.StopPlayback()
 	case "toggleListening":
-		agent.mu.Lock()
-		current := agent.config.Listening
-		if agent.listeningOverride != nil {
-			current = *agent.listeningOverride
-		}
-		value := !current
-		agent.listeningOverride = &value
-		agent.mu.Unlock()
+		_, _ = core.UpdateConfig(func(c *core.AppConfig) error { c.Listening = !c.Listening; return nil })
 	case "toggleMute":
-		agent.mu.Lock()
-		current := agent.config.Muted
-		if agent.mutedOverride != nil {
-			current = *agent.mutedOverride
+		snapshot, err := core.UpdateConfig(func(c *core.AppConfig) error { c.Muted = !c.Muted; return nil })
+		if err == nil && snapshot.Config.Muted {
+			_ = core.StopPlayback()
 		}
-		value := !current
-		agent.mutedOverride = &value
-		agent.mu.Unlock()
 	case "openApp":
-		_ = openDesktopApp()
+		_ = openDesktopApp(agent.paths)
 	}
-}
-
-func Inspect(paths core.AppDataPaths) agentipc.AgentStatus {
-	status := agentipc.AgentStatus{Supported: true, Platform: runtime.GOOS, IPCSupported: true, StartupSupported: true, Endpoint: paths.AgentEndpoint, FallbackAvailable: true, Playback: core.GetPlaybackStatus()}
-	if info, err := os.Stat(paths.AgentBinary); err == nil && !info.IsDir() {
-		status.AgentInstalled = true
-	}
-	if live, err := agentipc.Ping(paths.AgentEndpoint); err == nil && live != nil {
-		live.AgentInstalled = status.AgentInstalled
-		return *live
-	}
-	status.PID, status.LockState = inspectLock(paths.AgentLockFile)
-	if status.LockState == "running" {
-		status.LockState = "unreachable"
-	}
-	return status
-}
-
-func ServeListener(listener net.Listener, instance *Agent) error {
-	return agentipc.Serve(listener, instance.shutdown, instance.handle)
 }
