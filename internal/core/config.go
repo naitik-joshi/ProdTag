@@ -1,74 +1,23 @@
 package core
 
 import (
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"time"
 )
 
-const ConfigVersion = 4
+const ConfigVersion = 5
 
-func GetAppDataPaths() (AppDataPaths, error) { return appDataPaths(runtime.GOOS) }
+const defaultVolume = 80
 
-func appDataPaths(goos string) (AppDataPaths, error) {
-	configBase, err := os.UserConfigDir()
-	if err != nil {
-		return AppDataPaths{}, fmt.Errorf("find user config directory: %w", err)
-	}
-	name := "ProdTag"
-	if goos == "linux" {
-		name = "prodtag"
-	}
-	configDir := filepath.Join(configBase, name)
-	dataDir := configDir
-	if goos == "linux" {
-		base, err := userDataDir()
-		if err != nil {
-			return AppDataPaths{}, err
-		}
-		dataDir = filepath.Join(base, name)
-	}
-	helper := "prodtag-helper"
-	agent := "prodtag-agent"
-	if goos == "windows" {
-		helper += ".exe"
-		agent += ".exe"
-	}
-	agentEndpoint := filepath.Join(dataDir, "agent.sock")
-	if goos == "windows" {
-		suffix := fmt.Sprintf("%x", sha256.Sum256([]byte(configDir)))[:12]
-		agentEndpoint = `\\.\pipe\prodtag-agent-` + suffix
-	}
-	return AppDataPaths{
-		ConfigDir: configDir, DataDir: dataDir, ConfigFile: filepath.Join(configDir, "config.json"), MatcherCacheFile: filepath.Join(configDir, "matcher-cache.json"),
-		OriginalSoundsDir: filepath.Join(dataDir, "sounds", "originals"), ProcessedSoundsDir: filepath.Join(dataDir, "sounds", "processed"), LogsDir: filepath.Join(dataDir, "logs"),
-		BinDir: filepath.Join(dataDir, "bin"), IntegrationsDir: filepath.Join(dataDir, "integrations"), HelperBinary: filepath.Join(dataDir, "bin", helper),
-		ZshScript: filepath.Join(dataDir, "integrations", "prodtag.zsh"), BashScript: filepath.Join(dataDir, "integrations", "prodtag.bash"), PowerShellScript: filepath.Join(dataDir, "integrations", "prodtag.ps1"), RuntimeStateFile: filepath.Join(dataDir, "runtime-state.json"),
-		AgentBinary: filepath.Join(dataDir, "bin", agent), AgentEndpoint: agentEndpoint, AgentLockFile: filepath.Join(dataDir, "agent.lock"),
-	}, nil
-}
+// errConfigUnreadable marks content that exists but is not valid config JSON.
+var errConfigUnreadable = errors.New("config is unreadable")
 
-func EnsureAppData() error {
-	paths, err := GetAppDataPaths()
-	if err != nil {
-		return err
-	}
-	for _, dir := range []string{paths.ConfigDir, paths.DataDir, paths.OriginalSoundsDir, paths.ProcessedSoundsDir, paths.LogsDir, paths.BinDir, paths.IntegrationsDir} {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return fmt.Errorf("create %s: %w", dir, err)
-		}
-	}
-	if err := createJSONIfMissing(paths.ConfigFile, DefaultConfig()); err != nil {
-		return err
-	}
-	return createJSONIfMissing(paths.MatcherCacheFile, DefaultMatcherCache())
-}
-
+// LoadConfigSnapshot reads config without locking: writers replace the file
+// atomically, so readers always see one complete version.
 func LoadConfigSnapshot() (ConfigSnapshot, error) {
 	if err := EnsureAppData(); err != nil {
 		return ConfigSnapshot{}, err
@@ -78,16 +27,26 @@ func LoadConfigSnapshot() (ConfigSnapshot, error) {
 		return ConfigSnapshot{}, err
 	}
 	config, err := ReadConfig(paths.ConfigFile)
+	if errors.Is(err, errConfigUnreadable) {
+		err = withConfigLock(paths, func() error {
+			var recoverErr error
+			config, recoverErr = readOrRecoverConfig(paths)
+			return recoverErr
+		})
+	}
 	if err != nil {
 		return ConfigSnapshot{}, err
 	}
-	if err := EnsureMatcherCache(paths.MatcherCacheFile, config); err != nil {
+	if err := ensureShellFilter(paths, config); err != nil {
 		return ConfigSnapshot{}, err
 	}
 	return ConfigSnapshot{Config: config, Paths: paths}, nil
 }
 
-func SaveConfig(config AppConfig) (ConfigSnapshot, error) {
+// UpdateConfig applies mutate to the latest config while holding a lock shared
+// by the app, the agent and the helper, so concurrent changes never clobber
+// each other. Returning an error from mutate leaves the file untouched.
+func UpdateConfig(mutate func(*AppConfig) error) (ConfigSnapshot, error) {
 	if err := EnsureAppData(); err != nil {
 		return ConfigSnapshot{}, err
 	}
@@ -95,15 +54,73 @@ func SaveConfig(config AppConfig) (ConfigSnapshot, error) {
 	if err != nil {
 		return ConfigSnapshot{}, err
 	}
-	config = NormalizeConfig(config)
-	config.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
-	if err := WriteJSON(paths.ConfigFile, config); err != nil {
+	var saved AppConfig
+	err = withConfigLock(paths, func() error {
+		config, err := readOrRecoverConfig(paths)
+		if err != nil {
+			return err
+		}
+		if err := mutate(&config); err != nil {
+			return err
+		}
+		saved = NormalizeConfig(config)
+		saved.UpdatedAt = nowStamp()
+		return writeConfigFiles(paths, saved)
+	})
+	if err != nil {
 		return ConfigSnapshot{}, err
 	}
-	if err := WriteMatcherCache(paths.MatcherCacheFile, config); err != nil {
-		return ConfigSnapshot{}, err
+	return ConfigSnapshot{Config: saved, Paths: paths}, nil
+}
+
+// SaveConfig replaces the whole config. Prefer UpdateConfig for changes.
+func SaveConfig(config AppConfig) (ConfigSnapshot, error) {
+	return UpdateConfig(func(current *AppConfig) error {
+		*current = config
+		return nil
+	})
+}
+
+func withConfigLock(paths AppDataPaths, action func() error) error {
+	return withFileLock(paths.ConfigFile+".lock", action)
+}
+
+func writeConfigFiles(paths AppDataPaths, config AppConfig) error {
+	if previous, err := os.ReadFile(paths.ConfigFile); err == nil && json.Valid(previous) {
+		_ = os.WriteFile(backupPath(paths), previous, 0o600)
 	}
-	return ConfigSnapshot{Config: config, Paths: paths}, nil
+	if err := writeJSON(paths.ConfigFile, config, true); err != nil {
+		return err
+	}
+	return writeShellFilter(paths.ShellFilterFile, config)
+}
+
+// readOrRecoverConfig falls back to the previous good version, then to
+// defaults, when config.json is damaged. The damaged file is kept for
+// inspection. Callers must hold the config lock.
+func readOrRecoverConfig(paths AppDataPaths) (AppConfig, error) {
+	config, err := ReadConfig(paths.ConfigFile)
+	if err == nil || !errors.Is(err, errConfigUnreadable) {
+		return config, err
+	}
+	if err := os.Rename(paths.ConfigFile, paths.ConfigFile+".corrupt"); err != nil {
+		return AppConfig{}, fmt.Errorf("set aside damaged config: %w", err)
+	}
+	config, err = ReadConfig(backupPath(paths))
+	if err != nil {
+		config = DefaultConfig()
+	}
+	return config, writeConfigFiles(paths, config)
+}
+
+func backupPath(paths AppDataPaths) string { return paths.ConfigFile + ".bak" }
+
+// legacyToggles are switches removed in version 5. They overlapped with
+// Listening and Muted, so their "off" positions fold into those.
+type legacyToggles struct {
+	EventEngineEnabled    *bool `json:"eventEngineEnabled"`
+	PlaybackEnabled       *bool `json:"playbackEnabled"`
+	LaunchHelperAtStartup bool  `json:"launchHelperAtStartup"`
 }
 
 func ReadConfig(path string) (AppConfig, error) {
@@ -111,139 +128,138 @@ func ReadConfig(path string) (AppConfig, error) {
 	if err != nil {
 		return AppConfig{}, fmt.Errorf("read config: %w", err)
 	}
-	var c AppConfig
-	if err := json.Unmarshal(data, &c); err != nil {
-		return AppConfig{}, fmt.Errorf("parse config: %w", err)
+	var config AppConfig
+	if err := json.Unmarshal(data, &config); err != nil {
+		return AppConfig{}, fmt.Errorf("%w: %v", errConfigUnreadable, err)
 	}
-	return NormalizeConfig(c), nil
+	if config.Version < 5 {
+		var legacy legacyToggles
+		_ = json.Unmarshal(data, &legacy)
+		if legacy.EventEngineEnabled != nil && !*legacy.EventEngineEnabled {
+			config.Listening = false
+		}
+		if legacy.PlaybackEnabled != nil && !*legacy.PlaybackEnabled {
+			config.Muted = true
+		}
+		config.LaunchAgentAtLogin = config.LaunchAgentAtLogin || legacy.LaunchHelperAtStartup
+	}
+	return NormalizeConfig(config), nil
 }
+
 func NormalizeConfig(c AppConfig) AppConfig {
-	original := c.Version
-	if original == 0 {
-		original = 1
-	}
-	if original < 2 {
-		c.EventEngineEnabled = true
-		c.PlaybackEnabled = true
+	if c.Version < 2 {
 		c.StopPreviousOnNewEvent = true
 	}
-	if original < 3 && c.PlaybackVolume == 0 {
+	if c.Version < 3 && c.PlaybackVolume == 0 {
 		c.PlaybackVolume = 100
 	}
-	if original < 4 {
-		c.LaunchAgentAtLogin = c.LaunchHelperAtStartup
+	if c.Version < 5 {
+		c.AutoLevel = true
 	}
 	c.Version = ConfigVersion
-	if c.PlaybackVolume < 0 {
-		c.PlaybackVolume = 0
-	}
-	if c.PlaybackVolume > 100 {
-		c.PlaybackVolume = 100
-	}
+	c.PlaybackVolume = clamp(c.PlaybackVolume, 0, 100)
 	if c.Sounds == nil {
 		c.Sounds = []SoundRecord{}
 	}
 	if c.Playlists == nil {
 		c.Playlists = []PlaylistRecord{}
 	}
-	normalizeHotkeySettings(&c.Hotkeys)
 	if c.Rules == nil {
 		c.Rules = []RuleRecord{}
 	}
+	normalizeHotkeySettings(&c.Hotkeys)
 	if c.UpdatedAt == "" {
-		c.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+		c.UpdatedAt = nowStamp()
 	}
 	for i := range c.Sounds {
-		if c.Sounds[i].Status == "" {
-			c.Sounds[i].Status = "imported"
+		sound := &c.Sounds[i]
+		// "processing" only survives on disk if the app quit mid-conversion.
+		if sound.Status == "" || sound.Status == "processing" {
+			sound.Status = "imported"
 		}
-		if c.Sounds[i].CreatedAt == "" {
-			c.Sounds[i].CreatedAt = c.UpdatedAt
+		if sound.CreatedAt == "" {
+			sound.CreatedAt = c.UpdatedAt
 		}
 	}
 	for i := range c.Rules {
-		if c.Rules[i].TargetType == "" && c.Rules[i].SoundID != "" {
-			c.Rules[i].TargetType = "sound"
-			c.Rules[i].TargetID = c.Rules[i].SoundID
+		rule := &c.Rules[i]
+		if rule.TargetType == "" && rule.SoundID != "" {
+			rule.TargetType = "sound"
 		}
-		if c.Rules[i].TargetType == "sound" && c.Rules[i].TargetID == "" {
-			c.Rules[i].TargetID = c.Rules[i].SoundID
+		if rule.TargetType == "sound" && rule.TargetID == "" {
+			rule.TargetID = rule.SoundID
 		}
-		if c.Rules[i].CreatedAt == "" {
-			c.Rules[i].CreatedAt = c.UpdatedAt
+		rule.Probability = clamp(rule.Probability, 0, 100)
+		rule.CooldownMs = max(rule.CooldownMs, 0)
+		rule.MinDurationMs = max(rule.MinDurationMs, 0)
+		if rule.CreatedAt == "" {
+			rule.CreatedAt = c.UpdatedAt
 		}
-		if c.Rules[i].UpdatedAt == "" {
-			c.Rules[i].UpdatedAt = c.Rules[i].CreatedAt
+		if rule.UpdatedAt == "" {
+			rule.UpdatedAt = rule.CreatedAt
 		}
 	}
 	for i := range c.Playlists {
-		if c.Playlists[i].SoundIDs == nil {
-			c.Playlists[i].SoundIDs = []string{}
+		playlist := &c.Playlists[i]
+		if playlist.SoundIDs == nil {
+			playlist.SoundIDs = []string{}
 		}
-		if c.Playlists[i].CreatedAt == "" {
-			c.Playlists[i].CreatedAt = c.UpdatedAt
+		if playlist.CreatedAt == "" {
+			playlist.CreatedAt = c.UpdatedAt
 		}
-		if c.Playlists[i].UpdatedAt == "" {
-			c.Playlists[i].UpdatedAt = c.Playlists[i].CreatedAt
+		if playlist.UpdatedAt == "" {
+			playlist.UpdatedAt = playlist.CreatedAt
 		}
 	}
 	return c
 }
+
 func DefaultConfig() AppConfig {
-	return NormalizeConfig(AppConfig{Version: ConfigVersion, Listening: true, EventEngineEnabled: true, PlaybackEnabled: true, PlaybackVolume: 100, StopPreviousOnNewEvent: true, Hotkeys: HotkeySettings{}, Integrations: IntegrationSettings{}})
+	return NormalizeConfig(AppConfig{Version: ConfigVersion, Listening: true, PlaybackVolume: defaultVolume, StopPreviousOnNewEvent: true, AutoLevel: true})
 }
-func DefaultMatcherCache() MatcherCache {
-	return MatcherCache{Version: ConfigVersion, Complete: true, EnabledEventTypes: []string{}, BroadEventTypes: []string{}, Candidates: []MatcherCacheCandidate{}, UpdatedAt: time.Now().UTC().Format(time.RFC3339Nano)}
-}
-func WriteJSON(path string, value any) error {
+
+// WriteJSON atomically replaces path with indented JSON.
+func WriteJSON(path string, value any) error { return writeJSON(path, value, false) }
+
+func writeJSON(path string, value any, durable bool) error {
 	data, err := json.MarshalIndent(value, "", "  ")
 	if err != nil {
 		return fmt.Errorf("encode json: %w", err)
 	}
-	data = append(data, '\n')
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	return WriteFileAtomic(path, append(data, '\n'), 0o600, durable)
+}
+
+// WriteFileAtomic writes through a temporary sibling and a rename, so readers
+// see either the old or the new content. durable also flushes it to disk.
+func WriteFileAtomic(path string, data []byte, mode os.FileMode, durable bool) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
 	file, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".tmp-*")
 	if err != nil {
-		return fmt.Errorf("create temporary json: %w", err)
+		return fmt.Errorf("create temporary file: %w", err)
 	}
 	tmp := file.Name()
 	defer os.Remove(tmp)
-	if err := file.Chmod(0o644); err != nil {
-		_ = file.Close()
-		return err
+	_, err = file.Write(data)
+	if err == nil {
+		err = file.Chmod(mode)
 	}
-	if _, err := file.Write(data); err != nil {
-		_ = file.Close()
+	if err == nil && durable {
+		err = file.Sync()
+	}
+	if closeErr := file.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
 		return fmt.Errorf("write %s: %w", tmp, err)
-	}
-	if err := file.Close(); err != nil {
-		return err
 	}
 	if err := os.Rename(tmp, path); err != nil {
 		return fmt.Errorf("replace %s: %w", path, err)
 	}
 	return nil
 }
-func createJSONIfMissing(path string, value any) error {
-	if _, err := os.Stat(path); err == nil {
-		return nil
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	return WriteJSON(path, value)
-}
-func userDataDir() (string, error) {
-	if value := os.Getenv("XDG_DATA_HOME"); value != "" {
-		return value, nil
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", err
-	}
-	if home == "" {
-		return "", errors.New("user home directory is empty")
-	}
-	return filepath.Join(home, ".local", "share"), nil
-}
+
+func nowStamp() string { return time.Now().UTC().Format(time.RFC3339Nano) }
+
+func clamp(value, low, high int) int { return min(max(value, low), high) }

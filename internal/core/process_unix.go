@@ -4,4 +4,5 @@ package core
 
 import "os/exec"
 
-func configureBackgroundProcess(cmd *exec.Cmd) {}
+// HideWindow keeps console programs from flashing a window on Windows.
+func HideWindow(*exec.Cmd) {}

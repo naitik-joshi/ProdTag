@@ -4,7 +4,7 @@ type AppDataPaths struct {
 	ConfigDir          string `json:"configDir"`
 	DataDir            string `json:"dataDir"`
 	ConfigFile         string `json:"configFile"`
-	MatcherCacheFile   string `json:"matcherCacheFile"`
+	ShellFilterFile    string `json:"shellFilterFile"`
 	OriginalSoundsDir  string `json:"originalSoundsDir"`
 	ProcessedSoundsDir string `json:"processedSoundsDir"`
 	LogsDir            string `json:"logsDir"`
@@ -15,6 +15,8 @@ type AppDataPaths struct {
 	BashScript         string `json:"bashScript"`
 	PowerShellScript   string `json:"powerShellScript"`
 	RuntimeStateFile   string `json:"runtimeStateFile"`
+	RuntimeVersionFile string `json:"runtimeVersionFile"`
+	AppLocationFile    string `json:"appLocationFile"`
 	AgentBinary        string `json:"agentBinary"`
 	AgentEndpoint      string `json:"agentEndpoint"`
 	AgentLockFile      string `json:"agentLockFile"`
@@ -24,24 +26,25 @@ type ConfigSnapshot struct {
 	Config AppConfig    `json:"config"`
 	Paths  AppDataPaths `json:"paths"`
 }
+
+// AppConfig is the whole user-facing state. Listening is the master switch;
+// Muted keeps matching and history but plays nothing.
 type AppConfig struct {
-	Version                int                 `json:"version"`
-	Listening              bool                `json:"listening"`
-	Muted                  bool                `json:"muted"`
-	EventEngineEnabled     bool                `json:"eventEngineEnabled"`
-	PlaybackEnabled        bool                `json:"playbackEnabled"`
-	PlaybackVolume         int                 `json:"playbackVolume"`
-	StopPreviousOnNewEvent bool                `json:"stopPreviousSoundOnNewEvent"`
-	LocalEventPort         int                 `json:"localEventPort,omitempty"`
-	LaunchHelperAtStartup  bool                `json:"launchHelperAtStartup"`
-	LaunchAgentAtLogin     bool                `json:"launchAgentAtLogin"`
-	Sounds                 []SoundRecord       `json:"sounds"`
-	Playlists              []PlaylistRecord    `json:"playlists"`
-	Rules                  []RuleRecord        `json:"rules"`
-	Hotkeys                HotkeySettings      `json:"hotkeys"`
-	Integrations           IntegrationSettings `json:"integrations"`
-	UpdatedAt              string              `json:"updatedAt"`
+	Version                int              `json:"version"`
+	Listening              bool             `json:"listening"`
+	Muted                  bool             `json:"muted"`
+	PlaybackVolume         int              `json:"playbackVolume"`
+	StopPreviousOnNewEvent bool             `json:"stopPreviousSoundOnNewEvent"`
+	AutoLevel              bool             `json:"autoLevel"`
+	LaunchAgentAtLogin     bool             `json:"launchAgentAtLogin"`
+	SetupDismissed         bool             `json:"setupDismissed"`
+	Sounds                 []SoundRecord    `json:"sounds"`
+	Playlists              []PlaylistRecord `json:"playlists"`
+	Rules                  []RuleRecord     `json:"rules"`
+	Hotkeys                HotkeySettings   `json:"hotkeys"`
+	UpdatedAt              string           `json:"updatedAt"`
 }
+
 type SoundRecord struct {
 	ID            string  `json:"id"`
 	Name          string  `json:"name"`
@@ -53,6 +56,7 @@ type SoundRecord struct {
 	Status        string  `json:"status"`
 	Error         *string `json:"error"`
 }
+
 type PlaylistRecord struct {
 	ID                   string   `json:"id"`
 	Name                 string   `json:"name"`
@@ -62,6 +66,9 @@ type PlaylistRecord struct {
 	CreatedAt            string   `json:"createdAt"`
 	UpdatedAt            string   `json:"updatedAt"`
 }
+
+// RuleRecord maps terminal events to a sound or playlist. SoundID is kept in
+// sync with TargetID for sound targets so older configs keep working.
 type RuleRecord struct {
 	ID             string `json:"id"`
 	Name           string `json:"name"`
@@ -73,89 +80,67 @@ type RuleRecord struct {
 	MatchMode      string `json:"matchMode,omitempty"`
 	CommandPattern string `json:"commandPattern,omitempty"`
 	ExitCode       *int   `json:"exitCode,omitempty"`
-	CreatedAt      string `json:"createdAt"`
-	UpdatedAt      string `json:"updatedAt"`
-	PlaylistID     string `json:"playlistId,omitempty"`
+	MinDurationMs  int64  `json:"minDurationMs,omitempty"`
 	CooldownMs     int64  `json:"cooldownMs,omitempty"`
-	Probability    int    `json:"probability,omitempty"`
+	// Probability is a percentage. Zero means "always" so old rules are unaffected.
+	Probability int    `json:"probability,omitempty"`
+	CreatedAt   string `json:"createdAt"`
+	UpdatedAt   string `json:"updatedAt"`
 }
+
 type HotkeySettings struct {
 	StopAudio       HotkeyBinding `json:"stopAudio"`
 	ToggleListening HotkeyBinding `json:"toggleListening"`
 	ToggleMute      HotkeyBinding `json:"toggleMute"`
 	OpenApp         HotkeyBinding `json:"openApp"`
 }
+
 type HotkeyBinding struct {
 	Enabled   bool     `json:"enabled"`
 	Modifiers []string `json:"modifiers"`
 	Key       string   `json:"key"`
 	Display   string   `json:"display"`
 }
-type IntegrationSettings struct {
-	Zsh        ShellIntegrationState `json:"zsh"`
-	Bash       ShellIntegrationState `json:"bash"`
-	PowerShell ShellIntegrationState `json:"powerShell"`
-}
-type ShellIntegrationState struct {
-	Installed bool   `json:"installed"`
-	Scope     string `json:"scope"`
-	LastCheck string `json:"lastCheck"`
-}
-type MatcherCache struct {
-	Version           int                     `json:"version"`
-	Complete          bool                    `json:"complete"`
-	EnabledEventTypes []string                `json:"enabledEventTypes"`
-	BroadEventTypes   []string                `json:"broadEventTypes"`
-	Candidates        []MatcherCacheCandidate `json:"candidates"`
-	UpdatedAt         string                  `json:"updatedAt"`
-}
-type MatcherCacheCandidate struct {
-	RuleID      string `json:"ruleId"`
-	EventType   string `json:"eventType"`
-	Pattern     string `json:"pattern,omitempty"`
-	MatchMode   string `json:"matchMode"`
-	HasExitCode bool   `json:"hasExitCode"`
-}
+
 type TerminalEvent struct {
-	EventType  string `json:"eventType"`
-	Command    string `json:"command,omitempty"`
+	EventType string `json:"eventType"`
+	Command   string `json:"command,omitempty"`
+	// Expanded is the command with shell aliases resolved, when the shell knows
+	// it. It lets `gp` count as `git push` and is never written to the log.
+	Expanded   string `json:"expanded,omitempty"`
 	ExitCode   *int   `json:"exitCode,omitempty"`
 	Cwd        string `json:"cwd,omitempty"`
 	Timestamp  string `json:"timestamp"`
 	DurationMs *int64 `json:"durationMs,omitempty"`
 }
+
 type RuleMatchResult struct {
-	Matched            bool          `json:"matched"`
-	Rule               *RuleRecord   `json:"rule,omitempty"`
-	Sound              *SoundRecord  `json:"sound,omitempty"`
-	SoundPath          string        `json:"soundPath,omitempty"`
-	MissingSound       bool          `json:"missingSound"`
-	TargetUnavailable  bool          `json:"targetUnavailable"`
-	PlaybackAttempted  bool          `json:"playbackAttempted"`
-	PlaybackStarted    bool          `json:"playbackStarted"`
-	PlaybackError      string        `json:"playbackError,omitempty"`
-	EventEngineEnabled bool          `json:"eventEngineEnabled"`
-	PlaybackEnabled    bool          `json:"playbackEnabled"`
-	Message            string        `json:"message"`
-	Event              TerminalEvent `json:"event"`
+	Matched           bool          `json:"matched"`
+	Rule              *RuleRecord   `json:"rule,omitempty"`
+	Sound             *SoundRecord  `json:"sound,omitempty"`
+	SoundPath         string        `json:"soundPath,omitempty"`
+	MissingSound      bool          `json:"missingSound"`
+	TargetUnavailable bool          `json:"targetUnavailable"`
+	PlaybackAttempted bool          `json:"playbackAttempted"`
+	PlaybackStarted   bool          `json:"playbackStarted"`
+	PlaybackError     string        `json:"playbackError,omitempty"`
+	Message           string        `json:"message"`
+	Event             TerminalEvent `json:"event"`
 }
+
 type RecentEventRecord struct {
-	ID                 string        `json:"id"`
-	Event              TerminalEvent `json:"event"`
-	Matched            bool          `json:"matched"`
-	RuleID             string        `json:"ruleId,omitempty"`
-	RuleName           string        `json:"ruleName,omitempty"`
-	SoundID            string        `json:"soundId,omitempty"`
-	SoundName          string        `json:"soundName,omitempty"`
-	MissingSound       bool          `json:"missingSound"`
-	TargetUnavailable  bool          `json:"targetUnavailable"`
-	PlaybackAttempted  bool          `json:"playbackAttempted"`
-	PlaybackStarted    bool          `json:"playbackStarted"`
-	PlaybackSkipped    bool          `json:"playbackSkipped"`
-	PlaybackSkipReason string        `json:"playbackSkipReason,omitempty"`
-	PlaybackError      string        `json:"playbackError,omitempty"`
-	Message            string        `json:"message"`
-	Timestamp          string        `json:"timestamp"`
+	ID                string        `json:"id"`
+	Event             TerminalEvent `json:"event"`
+	Matched           bool          `json:"matched"`
+	RuleID            string        `json:"ruleId,omitempty"`
+	RuleName          string        `json:"ruleName,omitempty"`
+	SoundID           string        `json:"soundId,omitempty"`
+	SoundName         string        `json:"soundName,omitempty"`
+	TargetUnavailable bool          `json:"targetUnavailable"`
+	PlaybackStarted   bool          `json:"playbackStarted"`
+	PlaybackError     string        `json:"playbackError,omitempty"`
+	Message           string        `json:"message"`
+	Timestamp         string        `json:"timestamp"`
 }
 
 type DependencySuggestion struct {
@@ -164,6 +149,7 @@ type DependencySuggestion struct {
 	Command  string `json:"command,omitempty"`
 	Detail   string `json:"detail"`
 }
+
 type PlaybackStatus struct {
 	Supported       bool                   `json:"supported"`
 	Platform        string                 `json:"platform"`

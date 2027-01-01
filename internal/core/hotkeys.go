@@ -3,11 +3,16 @@ package core
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"os"
+	"runtime"
 	"sort"
 	"strings"
 )
 
 var hotkeyActions = []string{"stopAudio", "toggleListening", "toggleMute", "openApp"}
+
+var hotkeyLabels = map[string]string{"stopAudio": "Stop sound", "toggleListening": "Pause or resume", "toggleMute": "Mute or unmute", "openApp": "Open ProdTag"}
 
 func (settings *HotkeySettings) UnmarshalJSON(data []byte) error {
 	var raw map[string]json.RawMessage
@@ -74,7 +79,7 @@ func ValidateHotkeySettings(settings HotkeySettings) error {
 		}
 		key := strings.ToLower(FormatHotkey(binding))
 		if existing, ok := seen[key]; ok {
-			return errors.New("duplicate hotkey for " + existing + " and " + action)
+			return fmt.Errorf("duplicate hotkey: %s is already used for %s", FormatHotkey(binding), hotkeyLabels[existing])
 		}
 		seen[key] = action
 	}
@@ -127,4 +132,20 @@ func uniqueStrings(values []string) []string {
 		}
 	}
 	return result
+}
+
+// HotkeyCapability reports whether this session can register global hotkeys,
+// and why not. It lives here so the shell helper need not link the GUI
+// frameworks the hotkeys package depends on.
+func HotkeyCapability() (bool, string) {
+	switch runtime.GOOS {
+	case "darwin", "windows":
+		return true, ""
+	case "linux":
+		if os.Getenv("DISPLAY") != "" {
+			return true, ""
+		}
+		return false, "Global hotkeys need an X11 session. Wayland does not allow apps to register them."
+	}
+	return false, "Global hotkeys are not available on this platform."
 }

@@ -5,71 +5,102 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 )
 
 type commandLookup func(string) (string, error)
-type playbackChoice struct {
-	Method       string
-	Executable   string
-	Alternatives []string
-	Suggestions  []DependencySuggestion
+
+// player is an OS program that can play a file and exit.
+type player struct {
+	name   string
+	volume bool
+	// formats lists the extensions it decodes; nil means everything we import.
+	formats []string
 }
 
-var playbackState = struct {
+func (p player) plays(extension string) bool {
+	if p.formats == nil {
+		return true
+	}
+	for _, format := range p.formats {
+		if format == extension {
+			return true
+		}
+	}
+	return false
+}
+
+// players are in order of preference. aplay plays compressed files as loud
+// noise, so its format list matters.
+func players(goos string) []player {
+	switch goos {
+	case "darwin":
+		return []player{{name: "afplay", volume: true}}
+	case "windows":
+		return []player{{name: "powershell", volume: true}, {name: "pwsh", volume: true}}
+	case "linux":
+		return []player{
+			{name: "pw-play", volume: true, formats: []string{".wav", ".flac", ".ogg"}},
+			{name: "paplay", volume: true, formats: []string{".wav", ".flac", ".ogg"}},
+			{name: "ffplay", volume: true},
+			{name: "aplay", formats: []string{".wav"}},
+		}
+	}
+	return nil
+}
+
+type playbackChoice struct {
+	player
+	Executable string
+}
+
+// selectPlayer finds an installed player for the extension, and the names of
+// all installed players.
+func selectPlayer(goos, extension string, lookup commandLookup) (playbackChoice, []string) {
+	var choice playbackChoice
+	found := []string{}
+	for _, candidate := range players(goos) {
+		path, err := lookup(candidate.name)
+		if err != nil {
+			continue
+		}
+		found = append(found, candidate.name)
+		if choice.Executable == "" && candidate.plays(extension) {
+			choice = playbackChoice{player: candidate, Executable: path}
+		}
+	}
+	return choice, found
+}
+
+// active holds every sound this process started, so Stop silences them all.
+var active = struct {
 	sync.Mutex
-	cmd *exec.Cmd
-}{}
+	commands map[*exec.Cmd]struct{}
+}{commands: map[*exec.Cmd]struct{}{}}
 
 func DetectPlayback(goos string, lookup commandLookup) PlaybackStatus {
-	choice := selectPlayback(goos, lookup)
-	status := PlaybackStatus{Supported: choice.Method != "", Platform: goos, Method: choice.Method, Alternatives: choice.Alternatives, Suggestions: choice.Suggestions, VolumeSupported: volumeSupported(choice.Method)}
+	choice, found := selectPlayer(goos, ".wav", lookup)
+	status := PlaybackStatus{Supported: choice.Executable != "", Platform: goos, Method: choice.name, Alternatives: found, Suggestions: playbackSuggestions(goos), VolumeSupported: choice.volume}
 	if status.Supported {
-		status.Message = "Backend playback uses " + choice.Method + "."
+		status.Message = "Sounds play through " + choice.name + "."
 	} else {
-		status.Method = "unavailable"
-		status.Message = missingPlaybackMessage(goos)
+		status.Method, status.Message = "unavailable", missingPlayerMessage(goos, "")
 	}
-	if status.VolumeSupported {
-		status.VolumeMessage = "ProdTag volume is applied by this playback backend."
-	} else {
-		status.VolumeMessage = "This playback backend uses system volume; ProdTag volume cannot be applied safely."
+	if !status.VolumeSupported {
+		status.VolumeMessage = "This player follows the system volume, so the ProdTag volume slider has no effect."
 	}
-	playbackState.Lock()
-	status.Playing = playbackState.cmd != nil
-	playbackState.Unlock()
+	active.Lock()
+	status.Playing = len(active.commands) > 0
+	active.Unlock()
 	return status
 }
 
-func selectPlayback(goos string, lookup commandLookup) playbackChoice {
-	candidates := []string{}
-	switch goos {
-	case "darwin":
-		candidates = []string{"afplay"}
-	case "windows":
-		candidates = []string{"pwsh", "powershell"}
-	case "linux":
-		candidates = []string{"paplay", "aplay", "ffplay"}
-	}
-	found := []string{}
-	paths := map[string]string{}
-	for _, name := range candidates {
-		if path, err := lookup(name); err == nil {
-			found = append(found, name)
-			paths[name] = path
-		}
-	}
-	choice := playbackChoice{Alternatives: found, Suggestions: playbackSuggestions(goos)}
-	if len(found) > 0 {
-		choice.Method = found[0]
-		choice.Executable = paths[found[0]]
-	}
-	return choice
-}
+func GetPlaybackStatus() PlaybackStatus { return DetectPlayback(runtime.GOOS, FindTool) }
 
-func GetPlaybackStatus() PlaybackStatus { return DetectPlayback(runtime.GOOS, exec.LookPath) }
-
+// StartPlayback plays path in the background and returns once it has started.
 func StartPlayback(path string, stopPrevious bool, volume int) error {
 	if path == "" {
 		return errors.New("sound path is empty")
@@ -77,104 +108,103 @@ func StartPlayback(path string, stopPrevious bool, volume int) error {
 	if _, err := os.Stat(path); err != nil {
 		return fmt.Errorf("sound file unavailable: %w", err)
 	}
-	choice := selectPlayback(runtime.GOOS, exec.LookPath)
-	if choice.Method == "" {
-		return errors.New(missingPlaybackMessage(runtime.GOOS))
+	extension := strings.ToLower(filepath.Ext(path))
+	choice, _ := selectPlayer(runtime.GOOS, extension, FindTool)
+	if choice.Executable == "" {
+		return errors.New(missingPlayerMessage(runtime.GOOS, extension))
 	}
+	cmd := playbackCommand(choice, path, clamp(volume, 0, 100))
+	HideWindow(cmd)
+
+	active.Lock()
+	defer active.Unlock()
 	if stopPrevious {
-		if err := StopPlayback(); err != nil {
-			return err
-		}
+		stopActiveLocked()
 	}
-	cmd := playbackCommand(choice, path, volume)
-	configureBackgroundProcess(cmd)
 	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("start %s: %w", choice.Method, err)
+		return fmt.Errorf("start %s: %w", choice.name, err)
 	}
-	playbackState.Lock()
-	playbackState.cmd = cmd
-	playbackState.Unlock()
+	active.commands[cmd] = struct{}{}
 	go func() {
 		_ = cmd.Wait()
-		playbackState.Lock()
-		if playbackState.cmd == cmd {
-			playbackState.cmd = nil
-		}
-		playbackState.Unlock()
+		active.Lock()
+		delete(active.commands, cmd)
+		active.Unlock()
 	}()
 	return nil
 }
 
+func StopPlayback() error {
+	active.Lock()
+	defer active.Unlock()
+	return stopActiveLocked()
+}
+
+func stopActiveLocked() error {
+	var failures []error
+	for cmd := range active.commands {
+		if err := cmd.Process.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
+			failures = append(failures, fmt.Errorf("stop playback: %w", err))
+		}
+		delete(active.commands, cmd)
+	}
+	return errors.Join(failures...)
+}
+
 func playbackCommand(choice playbackChoice, path string, volume int) *exec.Cmd {
-	if volume < 0 {
-		volume = 0
-	}
-	if volume > 100 {
-		volume = 100
-	}
-	switch choice.Method {
+	switch choice.name {
 	case "afplay":
 		return exec.Command(choice.Executable, "-v", fmt.Sprintf("%.2f", float64(volume)/100), path)
+	case "pw-play":
+		return exec.Command(choice.Executable, fmt.Sprintf("--volume=%.2f", float64(volume)/100), path)
 	case "paplay":
 		return exec.Command(choice.Executable, fmt.Sprintf("--volume=%d", volume*65536/100), path)
-	case "aplay":
-		return exec.Command(choice.Executable, path)
 	case "ffplay":
 		return exec.Command(choice.Executable, "-nodisp", "-autoexit", "-loglevel", "quiet", "-volume", fmt.Sprintf("%d", volume), path)
-	case "pwsh", "powershell":
-		script := "$p = New-Object System.Media.SoundPlayer; $p.SoundLocation = '" + escapePowerShell(path) + "'; $p.PlaySync()"
-		return exec.Command(choice.Executable, "-NoLogo", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", script)
-	default:
-		return exec.Command(choice.Executable, path)
+	case "powershell", "pwsh":
+		return exec.Command(choice.Executable, "-NoLogo", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", powerShellPlayScript(path, volume))
 	}
+	return exec.Command(choice.Executable, path)
 }
-func volumeSupported(method string) bool {
-	return method == "afplay" || method == "paplay" || method == "ffplay"
-}
-func escapePowerShell(value string) string {
-	result := ""
-	for _, r := range value {
-		if r == '\'' {
-			result += "''"
-		} else {
-			result += string(r)
-		}
+
+// powerShellPlayScript uses SoundPlayer for plain WAV files at full volume and
+// WPF's MediaPlayer for everything else, because SoundPlayer only knows WAV
+// and has no volume control.
+func powerShellPlayScript(path string, volume int) string {
+	quoted := "'" + strings.ReplaceAll(path, "'", "''") + "'"
+	if volume == 100 && strings.EqualFold(filepath.Ext(path), ".wav") {
+		return "(New-Object System.Media.SoundPlayer " + quoted + ").PlaySync()"
 	}
-	return result
+	return "Add-Type -AssemblyName PresentationCore; $p = New-Object System.Windows.Media.MediaPlayer; " +
+		fmt.Sprintf("$p.Volume = %d / 100; $p.Open([Uri]%s); ", volume, quoted) +
+		"$n = 0; while (-not $p.NaturalDuration.HasTimeSpan -and $n -lt 40) { Start-Sleep -Milliseconds 50; $n++ }; " +
+		"$p.Play(); if ($p.NaturalDuration.HasTimeSpan) { Start-Sleep -Milliseconds ([int]$p.NaturalDuration.TimeSpan.TotalMilliseconds + 150) }; $p.Close()"
 }
-func StopPlayback() error {
-	playbackState.Lock()
-	cmd := playbackState.cmd
-	playbackState.cmd = nil
-	playbackState.Unlock()
-	if cmd == nil || cmd.Process == nil {
-		return nil
-	}
-	if err := cmd.Process.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
-		return fmt.Errorf("stop playback: %w", err)
-	}
-	return nil
-}
+
 func playbackSuggestions(goos string) []DependencySuggestion {
 	switch goos {
-	case "darwin":
-		return []DependencySuggestion{{Platform: "macOS", Label: "afplay", Detail: "afplay is included with macOS."}}
 	case "windows":
-		return []DependencySuggestion{{Platform: "Windows", Label: "PowerShell 7", Command: "winget install --id Microsoft.PowerShell --source winget", Detail: "Windows PowerShell is also used when available."}}
+		return []DependencySuggestion{{Platform: "Windows", Label: "PowerShell", Command: "winget install --id Microsoft.PowerShell --source winget", Detail: "Windows PowerShell ships with Windows and is normally found automatically."}}
 	case "linux":
-		return []DependencySuggestion{{Platform: "Debian/Ubuntu", Label: "PulseAudio tools", Command: "sudo apt install pulseaudio-utils", Detail: "Provides paplay."}, {Platform: "Fedora", Label: "PulseAudio tools", Command: "sudo dnf install pulseaudio-utils", Detail: "Provides paplay."}, {Platform: "Arch", Label: "PulseAudio tools", Command: "sudo pacman -S libpulse", Detail: "Provides paplay."}, {Platform: "Linux fallback", Label: "ALSA or FFmpeg", Command: "sudo apt install alsa-utils ffmpeg", Detail: "Provides aplay or ffplay."}}
+		return []DependencySuggestion{
+			{Platform: "Debian / Ubuntu", Label: "PulseAudio tools", Command: "sudo apt install pulseaudio-utils", Detail: "Provides paplay."},
+			{Platform: "Fedora", Label: "PulseAudio tools", Command: "sudo dnf install pulseaudio-utils", Detail: "Provides paplay."},
+			{Platform: "Arch", Label: "PulseAudio tools", Command: "sudo pacman -S libpulse", Detail: "Provides paplay."},
+		}
 	}
-	return nil
+	return []DependencySuggestion{}
 }
-func missingPlaybackMessage(goos string) string {
-	switch goos {
-	case "windows":
-		return "Playback unavailable: install PowerShell 7 or enable Windows PowerShell."
-	case "linux":
-		return "Playback unavailable: install paplay, aplay, or ffplay."
-	case "darwin":
-		return "Playback unavailable: macOS afplay was not found."
-	default:
-		return "Backend playback is unavailable on this platform."
+
+func missingPlayerMessage(goos, extension string) string {
+	switch {
+	case goos == "linux" && extension != "" && extension != ".wav":
+		return fmt.Sprintf("No installed player supports %s files. Install FFmpeg, then level this sound to convert it.", strings.TrimPrefix(extension, "."))
+	case goos == "linux":
+		return "No audio player was found. Install pulseaudio-utils (paplay) or FFmpeg (ffplay)."
+	case goos == "windows":
+		return "PowerShell was not found, so sounds cannot play."
+	case goos == "darwin":
+		return "The macOS afplay tool was not found, so sounds cannot play."
 	}
+	return "Sound playback is not available on this platform."
 }

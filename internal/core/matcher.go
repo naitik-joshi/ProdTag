@@ -1,168 +1,174 @@
 package core
 
 import (
-	"crypto/rand"
-	"encoding/binary"
 	"fmt"
 	"regexp"
 	"strings"
-	"sync"
 	"time"
 )
 
-type TargetResolver func(AppConfig, RuleRecord) (*SoundRecord, string)
-type RandomIndex func(int) int
+const (
+	EventCommandSuccess = "command_success"
+	EventCommandFailure = "command_failure"
+)
 
-type RuntimeTargetSelector struct {
-	mu        sync.Mutex
-	lastSound map[string]string
-	random    RandomIndex
+// SupportedEventTypes lists every event a rule can target.
+var SupportedEventTypes = []string{
+	EventCommandSuccess, EventCommandFailure,
+	"git_commit_success", "git_commit_failure",
+	"git_push_success", "git_push_failure",
+	"test_success", "test_failure",
+	"build_success", "build_failure",
 }
 
-func NewRuntimeTargetSelector(random RandomIndex) *RuntimeTargetSelector {
-	if random == nil {
-		random = cryptoRandomIndex
+// Scores rank rules when several match: exact text beats partial text, which
+// beats a kind of command (tests, builds), which beats "any command".
+const (
+	scoreExact    = 40
+	scorePartial  = 30
+	scoreKind     = 20
+	scoreExitCode = 5
+)
+
+// quietExitCodes mean the user stopped or left the command (Ctrl-C, Ctrl-Z, a
+// closed pager), not that it failed. Only a rule naming the code matches them.
+var quietExitCodes = map[int]bool{130: true, 141: true, 146: true, 148: true}
+
+func NormalizeTerminalEvent(event TerminalEvent) TerminalEvent {
+	event.EventType = strings.TrimSpace(event.EventType)
+	event.Command = strings.TrimSpace(event.Command)
+	event.Expanded = strings.TrimSpace(event.Expanded)
+	event.Cwd = strings.TrimSpace(event.Cwd)
+	if event.Expanded == event.Command {
+		event.Expanded = ""
 	}
-	return &RuntimeTargetSelector{lastSound: map[string]string{}, random: random}
-}
-
-func (selector *RuntimeTargetSelector) Resolve(config AppConfig, rule RuleRecord) (*SoundRecord, string) {
-	selector.mu.Lock()
-	defer selector.mu.Unlock()
-	last := selector.lastSound[rule.TargetID]
-	sound, message := resolveRuleTarget(config, rule, selector.random, last)
-	if sound != nil && normalizedTargetType(rule) == "playlist" {
-		selector.lastSound[rule.TargetID] = sound.ID
+	if event.Timestamp == "" {
+		event.Timestamp = nowStamp()
 	}
-	return sound, message
-}
-
-func (selector *RuntimeTargetSelector) LastSound(playlistID string) string {
-	selector.mu.Lock()
-	defer selector.mu.Unlock()
-	return selector.lastSound[playlistID]
-}
-
-func InferTerminalEventType(command string, exitCode *int) string {
-	command = strings.ToLower(strings.TrimSpace(command))
-	suffix := "success"
-	if exitCode != nil && *exitCode != 0 {
-		suffix = "failure"
-	}
-	switch {
-	case strings.HasPrefix(command, "git commit"):
-		return "git_commit_" + suffix
-	case strings.HasPrefix(command, "git push"):
-		return "git_push_" + suffix
-	case isTestCommand(command):
-		return "test_" + suffix
-	case isBuildCommand(command):
-		return "build_" + suffix
-	default:
-		return "command_" + suffix
-	}
-}
-func isTestCommand(c string) bool {
-	for _, p := range []string{"npm test", "npm run test", "pnpm test", "pnpm run test", "yarn test", "pytest", "go test", "cargo test", "flutter test"} {
-		if strings.HasPrefix(c, p) {
-			return true
+	if event.EventType == "" {
+		command := event.Command
+		if event.Expanded != "" {
+			command = event.Expanded
 		}
+		event.EventType = InferTerminalEventType(command, event.ExitCode)
 	}
-	return false
-}
-func isBuildCommand(c string) bool {
-	for _, p := range []string{"npm run build", "pnpm build", "pnpm run build", "yarn build", "go build", "cargo build", "flutter build"} {
-		if strings.HasPrefix(c, p) {
-			return true
-		}
-	}
-	return false
-}
-func NormalizeTerminalEvent(e TerminalEvent) TerminalEvent {
-	e.EventType = strings.TrimSpace(e.EventType)
-	e.Command = strings.TrimSpace(e.Command)
-	e.Cwd = strings.TrimSpace(e.Cwd)
-	if e.Timestamp == "" {
-		e.Timestamp = time.Now().UTC().Format(time.RFC3339Nano)
-	}
-	if e.EventType == "" {
-		e.EventType = InferTerminalEventType(e.Command, e.ExitCode)
-	}
-	return e
-}
-func EvaluateEvent(config AppConfig, event TerminalEvent) RuleMatchResult {
-	return EvaluateEventWithResolver(config, event, ResolveRuleTargetRuntime)
+	return event
 }
 
-func EvaluateEventWithResolver(config AppConfig, event TerminalEvent, resolve TargetResolver) RuleMatchResult {
-	event = NormalizeTerminalEvent(event)
+// FindRule returns the best matching enabled rule, or nil. Ties keep the order
+// in which rules were created.
+func FindRule(config AppConfig, event TerminalEvent) *RuleRecord {
 	best, bestScore := -1, -1
 	for i, rule := range config.Rules {
-		score, ok := ruleMatchScore(rule, event)
-		if ok && score > bestScore {
+		if score, ok := ruleMatchScore(rule, event); ok && score > bestScore {
 			best, bestScore = i, score
 		}
 	}
 	if best < 0 {
-		return RuleMatchResult{Message: "No matching rule", Event: event}
+		return nil
 	}
 	rule := config.Rules[best]
-	sound, unavailable := resolve(config, rule)
-	if sound == nil {
-		return RuleMatchResult{Matched: true, Rule: &rule, MissingSound: normalizedTargetType(rule) == "sound", TargetUnavailable: true, Message: unavailable, Event: event}
-	}
-	path := sound.OriginalPath
-	if sound.ProcessedPath != nil && *sound.ProcessedPath != "" {
-		path = *sound.ProcessedPath
-	}
-	return RuleMatchResult{Matched: true, Rule: &rule, Sound: sound, SoundPath: path, Message: "Matched rule", Event: event}
+	return &rule
 }
 
-func ResolveRuleTargetRuntime(config AppConfig, rule RuleRecord) (*SoundRecord, string) {
-	if normalizedTargetType(rule) == "sound" {
-		return resolveRuleTarget(config, rule, cryptoRandomIndex, "")
+func ruleMatchScore(rule RuleRecord, event TerminalEvent) (int, bool) {
+	if !rule.Enabled {
+		return 0, false
 	}
-	paths, err := GetAppDataPaths()
-	if err != nil {
-		return nil, "Matched rule, but playlist state is unavailable"
+	score, ok := eventTypeScore(strings.TrimSpace(rule.EventType), event.EventType)
+	if !ok {
+		return 0, false
 	}
-	var selected *SoundRecord
-	var message string
-	err = withFileLock(paths.RuntimeStateFile+".lock", func() error {
-		state := readRuntimeState(paths.RuntimeStateFile)
-		selected, message = resolveRuleTarget(config, rule, cryptoRandomIndex, state.PlaylistLastSound[rule.TargetID])
-		if selected != nil {
-			state.PlaylistLastSound[rule.TargetID] = selected.ID
-			return WriteJSON(paths.RuntimeStateFile, state)
+	if rule.ExitCode != nil {
+		if event.ExitCode == nil || *event.ExitCode != *rule.ExitCode {
+			return 0, false
 		}
-		return nil
-	})
-	if err != nil {
-		return nil, "Matched rule, but playlist state could not be updated"
+		score += scoreExitCode
+	} else if event.ExitCode != nil && quietExitCodes[*event.ExitCode] {
+		return 0, false
 	}
-	return selected, message
+	if rule.MinDurationMs > 0 && (event.DurationMs == nil || *event.DurationMs < rule.MinDurationMs) {
+		return 0, false
+	}
+	commandScore, ok := commandMatchScore(rule.MatchMode, rule.CommandPattern, event.Command)
+	if !ok && event.Expanded != "" {
+		commandScore, ok = commandMatchScore(rule.MatchMode, rule.CommandPattern, event.Expanded)
+	}
+	return score + commandScore, ok
 }
 
-func ResolveRuleTarget(config AppConfig, rule RuleRecord, randomIndex RandomIndex, lastSoundID string) (*SoundRecord, string) {
-	return resolveRuleTarget(config, rule, randomIndex, lastSoundID)
+// eventTypeScore lets "any command" rules also cover tests, builds and Git.
+func eventTypeScore(ruleType, eventType string) (int, bool) {
+	switch {
+	case ruleType == EventCommandSuccess && strings.HasSuffix(eventType, "_success"),
+		ruleType == EventCommandFailure && strings.HasSuffix(eventType, "_failure"):
+		return 0, true
+	case ruleType != "" && ruleType == eventType:
+		return scoreKind, true
+	}
+	return 0, false
 }
 
-func resolveRuleTarget(config AppConfig, rule RuleRecord, randomIndex RandomIndex, lastSoundID string) (*SoundRecord, string) {
-	targetType := normalizedTargetType(rule)
+func commandMatchScore(mode, pattern, command string) (int, bool) {
+	mode, pattern = strings.TrimSpace(mode), strings.TrimSpace(pattern)
+	if pattern == "" || mode == "" || mode == "any" {
+		return 0, true
+	}
+	if command == "" {
+		return 0, false
+	}
+	switch mode {
+	case "exact":
+		return scoreExact, command == pattern
+	case "regex":
+		matched, err := regexp.MatchString(pattern, command)
+		return scoreExact, err == nil && matched
+	case "startsWith":
+		return scorePartial, strings.HasPrefix(command, pattern)
+	case "endsWith":
+		return scorePartial, strings.HasSuffix(command, pattern)
+	case "contains":
+		return scorePartial, strings.Contains(command, pattern)
+	}
+	return 0, false
+}
+
+// ValidateCommandMatch reports a user-readable problem with a rule's filter.
+func ValidateCommandMatch(mode, pattern string) error {
+	switch mode {
+	case "", "any":
+		return nil
+	case "exact", "startsWith", "endsWith", "contains", "regex":
+	default:
+		return fmt.Errorf("unsupported command filter %q", mode)
+	}
+	if strings.TrimSpace(pattern) == "" {
+		return fmt.Errorf("enter the command text this rule should look for")
+	}
+	if mode == "regex" {
+		if _, err := regexp.Compile(pattern); err != nil {
+			return fmt.Errorf("that regular expression is not valid: %w", err)
+		}
+	}
+	return nil
+}
+
+// ResolveTarget picks the sound a rule should play. random returns an index in
+// [0, n); lastSoundID supports "don't repeat the same sound twice".
+func ResolveTarget(config AppConfig, rule RuleRecord, random func(int) int, lastSoundID string) (*SoundRecord, string) {
+	sounds := make(map[string]*SoundRecord, len(config.Sounds))
+	for i := range config.Sounds {
+		sounds[config.Sounds[i].ID] = &config.Sounds[i]
+	}
 	targetID := rule.TargetID
 	if targetID == "" {
 		targetID = rule.SoundID
 	}
-	if targetType == "sound" {
-		for i := range config.Sounds {
-			if config.Sounds[i].ID == targetID {
-				return &config.Sounds[i], ""
-			}
+	if rule.TargetType != "playlist" {
+		if sound := sounds[targetID]; sound != nil {
+			return sound, ""
 		}
-		return nil, "Matched rule, but assigned sound is missing"
-	}
-	if targetType != "playlist" {
-		return nil, "Matched rule, but its target type is invalid"
+		return nil, "Matched, but its sound was deleted"
 	}
 	var playlist *PlaylistRecord
 	for i := range config.Playlists {
@@ -172,125 +178,47 @@ func resolveRuleTarget(config AppConfig, rule RuleRecord, randomIndex RandomInde
 		}
 	}
 	if playlist == nil {
-		return nil, "Matched rule, but assigned playlist is missing"
+		return nil, "Matched, but its playlist was deleted"
 	}
-	valid := make([]*SoundRecord, 0, len(playlist.SoundIDs))
+	available := make([]*SoundRecord, 0, len(playlist.SoundIDs))
+	last := -1
 	for _, id := range playlist.SoundIDs {
-		for i := range config.Sounds {
-			if config.Sounds[i].ID == id {
-				valid = append(valid, &config.Sounds[i])
-				break
+		if sound := sounds[id]; sound != nil {
+			if id == lastSoundID {
+				last = len(available)
 			}
+			available = append(available, sound)
 		}
 	}
-	if len(valid) == 0 {
-		return nil, "Matched rule, but assigned playlist has no available sounds"
+	if len(available) == 0 {
+		return nil, "Matched, but its playlist is empty"
 	}
-	candidates := valid
-	if playlist.AvoidImmediateRepeat && len(valid) > 1 && lastSoundID != "" {
-		filtered := make([]*SoundRecord, 0, len(valid)-1)
-		for _, sound := range valid {
-			if sound.ID != lastSoundID {
-				filtered = append(filtered, sound)
-			}
-		}
-		if len(filtered) > 0 {
-			candidates = filtered
-		}
+	if !playlist.ShuffleEnabled {
+		return available[(last+1)%len(available)], ""
 	}
-	index := 0
-	if playlist.ShuffleEnabled {
-		index = randomIndex(len(candidates))
-		if index < 0 || index >= len(candidates) {
-			index = 0
-		}
-	} else if playlist.AvoidImmediateRepeat && lastSoundID != "" {
-		for i, sound := range valid {
-			if sound.ID == lastSoundID {
-				index = (i + 1) % len(valid)
-				break
-			}
-		}
-		candidates = valid
+	if playlist.AvoidImmediateRepeat && last >= 0 && len(available) > 1 {
+		available = append(available[:last:last], available[last+1:]...)
 	}
-	return candidates[index], ""
+	index := random(len(available))
+	if index < 0 || index >= len(available) {
+		index = 0
+	}
+	return available[index], ""
 }
 
-func normalizedTargetType(rule RuleRecord) string {
-	if rule.TargetType != "" {
-		return rule.TargetType
-	}
-	if rule.SoundID != "" {
-		return "sound"
-	}
-	return ""
-}
-func cryptoRandomIndex(limit int) int {
-	if limit <= 1 {
-		return 0
-	}
-	var data [8]byte
-	if _, err := rand.Read(data[:]); err != nil {
-		return 0
-	}
-	return int(binary.LittleEndian.Uint64(data[:]) % uint64(limit))
-}
-func ruleMatchScore(rule RuleRecord, event TerminalEvent) (int, bool) {
-	if !rule.Enabled || strings.TrimSpace(rule.EventType) != strings.TrimSpace(event.EventType) {
-		return 0, false
-	}
-	if rule.ExitCode != nil && (event.ExitCode == nil || *event.ExitCode != *rule.ExitCode) {
-		return 0, false
-	}
-	score, ok := commandMatchScore(rule.MatchMode, rule.CommandPattern, event.Command)
-	if rule.ExitCode != nil {
-		score += 5
-	}
-	return score, ok
-}
-func commandMatchScore(mode, pattern, command string) (int, bool) {
-	mode = strings.TrimSpace(mode)
-	pattern = strings.TrimSpace(pattern)
-	command = strings.TrimSpace(command)
-	if mode == "" {
-		mode = "any"
-	}
-	if pattern == "" || mode == "any" {
-		return 0, true
-	}
-	if command == "" {
-		return 0, false
-	}
-	switch mode {
-	case "exact":
-		return 40, command == pattern
-	case "regex":
-		ok, err := regexp.MatchString(pattern, command)
-		return 40, err == nil && ok
-	case "startsWith":
-		return 30, strings.HasPrefix(command, pattern)
-	case "endsWith":
-		return 30, strings.HasSuffix(command, pattern)
-	case "contains":
-		return 30, strings.Contains(command, pattern)
-	default:
-		return 0, false
-	}
-}
 func NewRecentEventRecord(result RuleMatchResult) RecentEventRecord {
-	id := fmt.Sprintf("event-%d", time.Now().UnixNano())
-	r := RecentEventRecord{ID: id, Event: result.Event, Matched: result.Matched, MissingSound: result.MissingSound, TargetUnavailable: result.TargetUnavailable, PlaybackAttempted: result.PlaybackAttempted, PlaybackStarted: result.PlaybackStarted, PlaybackError: result.PlaybackError, Message: result.Message, Timestamp: time.Now().UTC().Format(time.RFC3339Nano)}
+	now := time.Now().UTC()
+	event := result.Event
+	event.Expanded = ""
+	record := RecentEventRecord{
+		ID: fmt.Sprintf("event-%d", now.UnixNano()), Event: event, Matched: result.Matched, TargetUnavailable: result.TargetUnavailable,
+		PlaybackStarted: result.PlaybackStarted, PlaybackError: result.PlaybackError, Message: result.Message, Timestamp: now.Format(time.RFC3339Nano),
+	}
 	if result.Rule != nil {
-		r.RuleID = result.Rule.ID
-		r.RuleName = result.Rule.Name
+		record.RuleID, record.RuleName = result.Rule.ID, result.Rule.Name
 	}
 	if result.Sound != nil {
-		r.SoundID = result.Sound.ID
-		r.SoundName = result.Sound.Name
+		record.SoundID, record.SoundName = result.Sound.ID, result.Sound.Name
 	}
-	if !r.PlaybackStarted && r.PlaybackError == "" {
-		r.PlaybackSkipped = true
-		r.PlaybackSkipReason = result.Message
-	}
-	return r
+	return record
 }
