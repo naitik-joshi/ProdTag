@@ -1,47 +1,20 @@
-# Bash Integration
+# bash
 
-Phase 4.4 adds Bash support on macOS and Linux. Installation is always an explicit action from **Integrations**.
+Works like [zsh](SHELL_INTEGRATION_MACOS_ZSH.md): one marked block, a backup before the first change, the same `PRODTAG_ENABLED` and `PRODTAG_DEBUG` switches.
 
-## Persistent Installation
+## Which file
 
-ProdTag uses `~/.bash_profile` on macOS and `~/.bashrc` on Linux. It builds/copies the helper and script to ProdTag app data, creates a one-time `.prodtag-backup`, and inserts one idempotent marker block:
+On Linux the block goes in `.bashrc`. macOS opens login shells, so there it goes in the first of `.bash_profile`, `.bash_login` or `.profile` that exists. ProdTag does not create a `.bash_profile` when a `.profile` exists, because that would hide it.
 
-```sh
-# >>> ProdTag >>>
-export PRODTAG_HELPER='.../prodtag-helper'
-export PRODTAG_MATCHER_CACHE='.../matcher-cache.json'
-export PRODTAG_CONFIG='.../config.json'
-source '.../prodtag.bash'
-# <<< ProdTag <<<
-```
+## How it works
 
-Uninstall removes only that block. Partial marker blocks are reported instead of overwritten.
+- **bash 4.4 and later:** `PS0` marks the start of a command.
+- **bash 3.2**, which macOS ships: a `DEBUG` trap does.
 
-## Current Session
+In both, a `DEBUG` trap also notes what ran, to tell a repeated command from one that was kept out of history. A trap you already have keeps working.
 
-Copy the exact installed-path command from Integrations. Session controls are:
+`PROMPT_COMMAND` notices the end, whether yours is a string or an array. The command text is read from history, so a command you keep out of history is never seen.
 
-```sh
-export PRODTAG_BASH_ENABLED=0
-export PRODTAG_BASH_ENABLED=1
-```
+Cost on bash 3.2: about 0.4 ms per command, or 1.8 ms when the text is needed to decide.
 
-## Debugging
-
-```sh
-export PRODTAG_BASH_DEBUG=1
-echo "${TMPDIR:-/tmp}/prodtag-bash-debug.log"
-tail -n 50 "${TMPDIR:-/tmp}/prodtag-bash-debug.log"
-export PRODTAG_BASH_DEBUG=0
-```
-
-The newest 200 debug lines are retained. Normal mode redirects helper output and runs asynchronously.
-
-## Behavior and Limitations
-
-- ProdTag prepends its function to `PROMPT_COMMAND` and preserves the previous value.
-- It does not replace existing traps.
-- Command text comes from Bash history, so commands excluded from history cannot be classified precisely.
-- Duration is omitted because reliable pre-execution timing would require intrusive DEBUG traps, especially on macOS Bash 3.2.
-- Cache filtering is conservative; missing, stale, or invalid cache state invokes the Go helper.
-- Open a new terminal after persistent install/uninstall, or use the current-session command.
+Both ways are tested on every push: bash 3.2 on macOS and bash 5 on Ubuntu.
