@@ -10,12 +10,20 @@ const (
 	MaxMessageBytes = 64 * 1024
 )
 
+// Operations the agent understands.
+const (
+	OpStatus       = "status"
+	OpEmit         = "emit"
+	OpReload       = "reload"
+	OpStopPlayback = "stop_playback"
+	OpShutdown     = "shutdown"
+)
+
 type Request struct {
 	Version int                `json:"version"`
 	ID      string             `json:"id"`
 	Op      string             `json:"op"`
 	Event   core.TerminalEvent `json:"event,omitempty"`
-	Value   *bool              `json:"value,omitempty"`
 }
 
 type Response struct {
@@ -27,27 +35,25 @@ type Response struct {
 	Status  *AgentStatus          `json:"status,omitempty"`
 }
 
+// Agent states as seen from outside the agent process.
+const (
+	StateRunning      = "running"
+	StateStopped      = "stopped"
+	StateUnresponsive = "unresponsive"
+)
+
 type AgentStatus struct {
-	Supported         bool                `json:"supported"`
-	Platform          string              `json:"platform"`
-	IPCSupported      bool                `json:"ipcSupported"`
-	StartupSupported  bool                `json:"startupSupported"`
-	Running           bool                `json:"running"`
-	PID               int                 `json:"pid"`
-	LockState         string              `json:"lockState"`
-	Endpoint          string              `json:"endpoint"`
-	IPCReachable      bool                `json:"ipcReachable"`
-	StartedAt         string              `json:"startedAt,omitempty"`
-	Listening         bool                `json:"listening"`
-	Muted             bool                `json:"muted"`
-	ConfigUpdatedAt   string              `json:"configUpdatedAt,omitempty"`
-	HotkeysSupported  bool                `json:"hotkeysSupported"`
-	HotkeysMessage    string              `json:"hotkeysMessage"`
-	Hotkeys           []HotkeyStatus      `json:"hotkeys"`
-	LaunchAtLogin     bool                `json:"launchAtLogin"`
-	AgentInstalled    bool                `json:"agentInstalled"`
-	FallbackAvailable bool                `json:"fallbackAvailable"`
-	Playback          core.PlaybackStatus `json:"playback"`
+	Running          bool                `json:"running"`
+	State            string              `json:"state"`
+	PID              int                 `json:"pid"`
+	Version          string              `json:"version"`
+	StartedAt        string              `json:"startedAt,omitempty"`
+	HotkeysSupported bool                `json:"hotkeysSupported"`
+	HotkeysMessage   string              `json:"hotkeysMessage"`
+	Hotkeys          []HotkeyStatus      `json:"hotkeys"`
+	LaunchAtLogin    bool                `json:"launchAtLogin"`
+	Installed        bool                `json:"installed"`
+	Playback         core.PlaybackStatus `json:"playback"`
 }
 
 type HotkeyStatus struct {

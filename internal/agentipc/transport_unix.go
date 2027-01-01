@@ -8,6 +8,8 @@ import (
 	"time"
 )
 
+// Listen replaces a socket left behind by a crash. The caller must hold the
+// agent lock, which guarantees no live agent is using it.
 func Listen(endpoint string) (net.Listener, error) {
 	_ = os.Remove(endpoint)
 	listener, err := net.Listen("unix", endpoint)

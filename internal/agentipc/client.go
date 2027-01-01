@@ -47,7 +47,7 @@ func Send(endpoint string, request Request, timeout time.Duration) (Response, er
 }
 
 func Ping(endpoint string) (*AgentStatus, error) {
-	response, err := Send(endpoint, NewRequest("status"), 350*time.Millisecond)
+	response, err := Send(endpoint, NewRequest(OpStatus), 350*time.Millisecond)
 	if err != nil {
 		return nil, err
 	}
