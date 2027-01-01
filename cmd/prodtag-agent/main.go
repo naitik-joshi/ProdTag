@@ -14,7 +14,11 @@ import (
 	"golang.design/x/hotkey/mainthread"
 )
 
-const version = "ProdTag agent Phase 5"
+const usage = `Usage:
+  prodtag-agent run      Run in the foreground
+  prodtag-agent status   Print status as JSON
+  prodtag-agent stop     Ask the running agent to quit
+  prodtag-agent version`
 
 func main() {
 	command := "help"
@@ -23,56 +27,42 @@ func main() {
 	}
 	switch command {
 	case "run":
-		mainthread.Init(func() {
-			if err := agent.Run(); err != nil {
-				if errors.Is(err, agent.ErrAlreadyRunning) {
-					fmt.Fprintln(os.Stderr, err)
-					return
-				}
-				fmt.Fprintln(os.Stderr, "prodtag-agent:", err)
-			}
-		})
+		mainthread.Init(run)
 	case "status":
 		status, err := agentmgr.Status()
-		if err != nil {
-			fatal(err)
-		}
-		data, _ := json.MarshalIndent(status, "", "  ")
+		exitOn(err)
+		data, err := json.MarshalIndent(status, "", "  ")
+		exitOn(err)
 		fmt.Println(string(data))
-	case "ping":
+	case "stop":
 		paths, err := core.GetAppDataPaths()
-		if err != nil {
-			fatal(err)
-		}
-		status, err := agentipc.Ping(paths.AgentEndpoint)
-		if err != nil {
-			fatal(err)
-		}
-		fmt.Printf("agent running pid=%d\n", status.PID)
-	case "stop", "reload":
-		paths, err := core.GetAppDataPaths()
-		if err != nil {
-			fatal(err)
-		}
-		op := "shutdown"
-		if command == "reload" {
-			op = "reload"
-		}
-		if _, err := agentipc.Send(paths.AgentEndpoint, agentipc.NewRequest(op), time.Second); err != nil {
-			fatal(err)
-		}
-		fmt.Println("agent " + command + " request accepted")
+		exitOn(err)
+		_, err = agentipc.Send(paths.AgentEndpoint, agentipc.NewRequest(agentipc.OpShutdown), time.Second)
+		exitOn(err)
 	case "version", "--version", "-v":
-		fmt.Println(version)
+		fmt.Println("prodtag-agent", core.Version)
 	case "help", "--help", "-h":
-		usage()
+		fmt.Println(usage)
 	default:
-		fmt.Fprintf(os.Stderr, "unknown command %q\n", command)
-		usage()
+		fmt.Fprintf(os.Stderr, "unknown command %q\n%s\n", command, usage)
 		os.Exit(2)
 	}
 }
-func fatal(err error) { fmt.Fprintln(os.Stderr, err); os.Exit(1) }
-func usage() {
-	fmt.Println("Usage:\n  prodtag-agent run\n  prodtag-agent status\n  prodtag-agent ping\n  prodtag-agent reload\n  prodtag-agent stop\n  prodtag-agent version")
+
+// run exits non-zero on failure so launchd restarts a crashed agent, but not
+// one that stopped because another copy is already running.
+func run() {
+	if err := agent.Run(); err != nil {
+		fmt.Fprintln(os.Stderr, "prodtag-agent:", err)
+		if !errors.Is(err, agent.ErrAlreadyRunning) {
+			os.Exit(1)
+		}
+	}
+}
+
+func exitOn(err error) {
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "prodtag-agent:", err)
+		os.Exit(1)
+	}
 }

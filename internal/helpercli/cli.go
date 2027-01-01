@@ -1,191 +1,162 @@
+// Package helpercli is the small command the shell hooks call when a finished
+// command might match a rule.
 package helpercli
 
 import (
 	"ProdTag/internal/agentipc"
+	"ProdTag/internal/agentmgr"
 	"ProdTag/internal/core"
 	"ProdTag/internal/integrations"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
-	"strconv"
 	"strings"
-	"time"
 )
 
-const Version = "ProdTag helper Phase 5"
+// maxCommandBytes keeps pasted scripts and heredocs inside the IPC limit.
+const maxCommandBytes = 8 * 1024
 
-var sendAgentRequest = agentipc.Send
+const usageText = `Usage:
+  prodtag-helper emit --command "npm test" --exit-code 0
+  prodtag-helper doctor
+  prodtag-helper version`
 
-func Run(args []string, stdout, stderr io.Writer, starter core.PlaybackStarter) int {
+// Replaced in tests.
+var (
+	sendToAgent = agentmgr.Emit
+	newEngine   = func(paths core.AppDataPaths) *core.Engine {
+		return core.NewEngine(core.FileStore{Path: paths.RuntimeStateFile})
+	}
+)
+
+func Run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		usage(stdout)
-		return 0
+		args = []string{"help"}
 	}
 	switch args[0] {
 	case "emit":
-		return emit(args[1:], stdout, stderr, starter)
+		return emit(args[1:], stdout, stderr)
 	case "doctor":
 		return doctor(stdout, stderr)
 	case "version", "--version", "-v":
-		fmt.Fprintln(stdout, Version)
+		fmt.Fprintln(stdout, "prodtag-helper", core.Version)
 		return 0
 	case "help", "--help", "-h":
-		usage(stdout)
+		fmt.Fprintln(stdout, usageText)
 		return 0
-	default:
-		fmt.Fprintf(stderr, "unknown command %q\n", args[0])
-		usage(stderr)
-		return 2
 	}
+	fmt.Fprintf(stderr, "unknown command %q\n%s\n", args[0], usageText)
+	return 2
 }
-func emit(args []string, stdout, stderr io.Writer, starter core.PlaybackStarter) int {
-	flags := flag.NewFlagSet("emit", flag.ContinueOnError)
-	flags.SetOutput(stderr)
-	eventType := flags.String("event-type", "", "ProdTag event type")
-	command := flags.String("command", "", "completed shell command")
-	exitValue := flags.String("exit-code", "", "command exit code")
-	cwd := flags.String("cwd", "", "working directory")
-	durationValue := flags.String("duration-ms", "", "command duration in milliseconds")
-	timestamp := flags.String("timestamp", "", "event timestamp")
-	if err := flags.Parse(args); err != nil {
+
+func emit(args []string, stdout, stderr io.Writer) int {
+	event, quiet, err := parseEvent(args, stderr)
+	if err != nil {
+		fmt.Fprintln(stderr, "prodtag-helper:", err)
 		return 2
 	}
-	exitCode, err := optionalInt(*exitValue)
+	result, err := sendToAgent(event)
+	// Only fall back when the agent never got the event; otherwise the sound
+	// could play twice.
+	if errors.Is(err, agentipc.ErrUnavailable) {
+		result, err = handleDirectly(event)
+	}
 	if err != nil {
-		fmt.Fprintf(stderr, "invalid --exit-code: %v\n", err)
-		return 2
-	}
-	duration, err := optionalInt64(*durationValue)
-	if err != nil {
-		fmt.Fprintf(stderr, "invalid --duration-ms: %v\n", err)
-		return 2
-	}
-	cwdValue := strings.TrimSpace(*cwd)
-	if cwdValue == "" {
-		cwdValue, _ = os.Getwd()
-	}
-	event := core.TerminalEvent{EventType: strings.TrimSpace(*eventType), Command: strings.TrimSpace(*command), ExitCode: exitCode, Cwd: cwdValue, Timestamp: strings.TrimSpace(*timestamp), DurationMs: duration}
-	if event.Timestamp == "" {
-		event.Timestamp = time.Now().UTC().Format(time.RFC3339Nano)
-	}
-	paths, pathErr := core.GetAppDataPaths()
-	if pathErr == nil {
-		request := agentipc.NewRequest("emit")
-		request.Event = event
-		response, ipcErr := sendAgentRequest(paths.AgentEndpoint, request, 2*time.Second)
-		if ipcErr == nil && response.Result != nil {
-			fmt.Fprintln(stdout, FormatEmitResult(*response.Result))
-			return 0
-		}
-		if ipcErr != nil && !errors.Is(ipcErr, agentipc.ErrUnavailable) {
-			fmt.Fprintf(stderr, "prodtag-helper agent request failed: %v\n", ipcErr)
-			return 1
-		}
-	}
-	snapshot, err := core.LoadConfigSnapshot()
-	if err != nil {
-		fmt.Fprintf(stderr, "prodtag-helper emit failed: %v\n", err)
+		fmt.Fprintln(stderr, "prodtag-helper:", err)
 		return 1
 	}
-	result, err := core.HandleTerminalEvent(snapshot.Config, event, starter, core.AppendHandledEventLog)
-	if err != nil {
-		fmt.Fprintf(stderr, "prodtag-helper emit failed: %v\n", err)
-		return 1
+	if !quiet {
+		fmt.Fprintln(stdout, describe(result))
 	}
-	fmt.Fprintln(stdout, FormatEmitResult(result))
 	return 0
 }
+
+func handleDirectly(event core.TerminalEvent) (core.RuleMatchResult, error) {
+	snapshot, err := core.LoadConfigSnapshot()
+	if err != nil {
+		return core.RuleMatchResult{}, err
+	}
+	return newEngine(snapshot.Paths).Handle(snapshot.Config, event)
+}
+
+func parseEvent(args []string, stderr io.Writer) (event core.TerminalEvent, quiet bool, err error) {
+	flags := flag.NewFlagSet("emit", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	var payload string
+	var exitCode int
+	var duration int64
+	flags.StringVar(&event.Command, "command", "", "the command as typed")
+	flags.StringVar(&event.Expanded, "expanded", "", "the command with aliases expanded")
+	flags.StringVar(&event.EventType, "event-type", "", "override the detected event type")
+	flags.StringVar(&event.Cwd, "cwd", "", "working directory")
+	flags.IntVar(&exitCode, "exit-code", 0, "exit code of the command")
+	flags.Int64Var(&duration, "duration-ms", 0, "how long the command ran")
+	flags.StringVar(&payload, "payload", "", "the whole event as base64 JSON, for shells that cannot quote arguments reliably")
+	flags.BoolVar(&quiet, "quiet", false, "print nothing on success")
+	if err := flags.Parse(args); err != nil {
+		return event, quiet, err
+	}
+	flags.Visit(func(used *flag.Flag) {
+		switch used.Name {
+		case "exit-code":
+			event.ExitCode = &exitCode
+		case "duration-ms":
+			event.DurationMs = &duration
+		}
+	})
+	if payload != "" {
+		data, err := base64.StdEncoding.DecodeString(payload)
+		if err != nil {
+			return event, quiet, fmt.Errorf("decode payload: %w", err)
+		}
+		if err := json.Unmarshal(data, &event); err != nil {
+			return event, quiet, fmt.Errorf("decode payload: %w", err)
+		}
+	}
+	event.Command, event.Expanded = truncate(event.Command), truncate(event.Expanded)
+	if event.Cwd == "" {
+		event.Cwd, _ = os.Getwd()
+	}
+	return event, quiet, nil
+}
+
+func truncate(value string) string {
+	if len(value) <= maxCommandBytes {
+		return value
+	}
+	return strings.ToValidUTF8(value[:maxCommandBytes], "")
+}
+
+func describe(result core.RuleMatchResult) string {
+	if result.Rule == nil {
+		return "no match: " + result.Message
+	}
+	text := fmt.Sprintf("rule %q: %s", result.Rule.Name, result.Message)
+	if result.Sound != nil {
+		text += fmt.Sprintf(" (%s)", result.Sound.Name)
+	}
+	if result.PlaybackError != "" {
+		text += ": " + result.PlaybackError
+	}
+	return text
+}
+
 func doctor(stdout, stderr io.Writer) int {
 	result, err := integrations.Doctor()
 	if err != nil {
-		fmt.Fprintf(stderr, "prodtag-helper doctor failed: %v\n", err)
+		fmt.Fprintln(stderr, "prodtag-helper:", err)
 		return 1
 	}
-	fmt.Fprintln(stdout, Version)
-	fmt.Fprintf(stdout, "overall: %s\n", healthState(result.OK))
-	fmt.Fprintf(stdout, "platform: %s\n", result.Platform)
-	fmt.Fprintf(stdout, "config: %s\n", result.ConfigPath)
-	fmt.Fprintf(stdout, "matcher cache: %s\n", state(result.MatcherCacheValid))
-	fmt.Fprintf(stdout, "rules: %d\n", result.RuleCount)
-	fmt.Fprintf(stdout, "listening: %t\n", result.Listening)
-	fmt.Fprintf(stdout, "event engine: %t\n", result.EventEngineEnabled)
-	fmt.Fprintf(stdout, "muted: %t\n", result.Muted)
-	fmt.Fprintf(stdout, "playback enabled: %t\n", result.PlaybackEnabled)
-	fmt.Fprintf(stdout, "playback: %s (%s)\n", result.Playback.Method, result.Playback.Message)
-	fmt.Fprintf(stdout, "agent: running=%t installed=%t ipc=%t lock=%s pid=%d\n", result.Agent.Running, result.Agent.AgentInstalled, result.Agent.IPCReachable, result.Agent.LockState, result.Agent.PID)
-	fmt.Fprintf(stdout, "agent startup: %t; hotkeys: supported=%t (%s)\n", result.Agent.LaunchAtLogin, result.Agent.HotkeysSupported, result.Agent.HotkeysMessage)
-	if len(result.Playback.Alternatives) > 0 {
-		fmt.Fprintf(stdout, "playback alternatives: %s\n", strings.Join(result.Playback.Alternatives, ", "))
+	marks := map[string]string{integrations.LevelOK: "ok  ", integrations.LevelWarning: "warn", integrations.LevelError: "FAIL"}
+	for _, check := range result.Checks {
+		fmt.Fprintf(stdout, "%s  %-30s %s\n", marks[check.Level], check.Title, check.Detail)
 	}
-	for _, suggestion := range result.Playback.Suggestions {
-		if suggestion.Command != "" {
-			fmt.Fprintf(stdout, "suggestion [%s]: %s\n", suggestion.Platform, suggestion.Command)
-		}
-	}
-	for _, integration := range result.Integrations {
-		fmt.Fprintf(stdout, "%s: executable=%t helper=%t script=%t profile=%s\n", integration.DisplayName, integration.ShellExecutableFound, integration.HelperExecutable, integration.ScriptInstalled, integration.ProfileState)
+	if !result.OK {
+		return 1
 	}
 	return 0
-}
-func FormatEmitResult(result core.RuleMatchResult) string {
-	if !result.Matched {
-		return "no match: " + result.Message
-	}
-	if result.Rule == nil {
-		return "matched: " + result.Message
-	}
-	if result.MissingSound {
-		return fmt.Sprintf("matched rule %q (%s); missing assigned sound", result.Rule.Name, result.Rule.ID)
-	}
-	sound := "unknown sound"
-	if result.Sound != nil {
-		sound = result.Sound.Name
-	}
-	playback := result.Message
-	if result.PlaybackStarted {
-		playback = "playback started"
-	} else if result.PlaybackError != "" {
-		playback = "playback error: " + result.PlaybackError
-	}
-	return fmt.Sprintf("matched rule %q (%s); sound %q; %s", result.Rule.Name, result.Rule.ID, sound, playback)
-}
-func optionalInt(value string) (*int, error) {
-	if strings.TrimSpace(value) == "" {
-		return nil, nil
-	}
-	parsed, err := strconv.Atoi(strings.TrimSpace(value))
-	if err != nil {
-		return nil, err
-	}
-	return &parsed, nil
-}
-func optionalInt64(value string) (*int64, error) {
-	if strings.TrimSpace(value) == "" {
-		return nil, nil
-	}
-	parsed, err := strconv.ParseInt(strings.TrimSpace(value), 10, 64)
-	if err != nil {
-		return nil, err
-	}
-	return &parsed, nil
-}
-func state(ok bool) string {
-	if ok {
-		return "valid"
-	}
-	return "invalid"
-}
-func healthState(ok bool) string {
-	if ok {
-		return "healthy"
-	}
-	return "needs attention"
-}
-func usage(output io.Writer) {
-	fmt.Fprintln(output, "Usage:")
-	fmt.Fprintln(output, "  prodtag-helper emit --command \"ls -a\" --exit-code 0 --cwd \"$PWD\" --duration-ms 120")
-	fmt.Fprintln(output, "  prodtag-helper doctor")
-	fmt.Fprintln(output, "  prodtag-helper version")
 }
