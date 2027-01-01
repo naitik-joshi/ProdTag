@@ -30,7 +30,7 @@ func read(t *testing.T, path string) string {
 
 func TestProfileBlockRoundTrip(t *testing.T) {
 	block := MarkerStart + "\nsource x\n" + MarkerEnd
-	for name, original := range map[string]string{"typical": "export KEEP=this\nalias ll='ls -la'\n", "empty": "", "several lines": "a\n\n\nb\n"} {
+	for name, original := range map[string]string{"typical": "export KEEP=this\nalias ll='ls -la'\n", "empty": "", "several lines": "a\n\n\nb\n", "Windows lines": "a\r\nb\r\n"} {
 		t.Run(name, func(t *testing.T) {
 			path := profileWith(t, original)
 			for i := 0; i < 2; i++ {
@@ -48,6 +48,27 @@ func TestProfileBlockRoundTrip(t *testing.T) {
 				t.Fatalf("after removal: %q, want %q", got, original)
 			}
 		})
+	}
+}
+
+// Plain bytes in a UTF-16 profile would turn the rest of it into nonsense.
+func TestProfileBlockKeepsUTF16(t *testing.T) {
+	original := "\xff\xfe" + "a\x00\xe9\x00\r\x00\n\x00"
+	path := profileWith(t, original)
+	if err := InstallMarkedBlock(path, MarkerStart+"\nx\n"+MarkerEnd); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, path); !strings.HasPrefix(got, original) || !strings.Contains(got, "#\x00 \x00>\x00") || strings.Contains(got, "# >>>") {
+		t.Fatalf("after install: %q", got)
+	}
+	if state := DetectMarkerState(path); state != ProfileConfigured {
+		t.Fatalf("state = %s", state)
+	}
+	if err := RemoveMarkedBlock(path); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, path); got != original {
+		t.Fatalf("after removal: %q", got)
 	}
 }
 
@@ -90,6 +111,39 @@ func TestProfileBlockIsSafeWhenFilesAreGone(t *testing.T) {
 		if err != nil || string(output) != "status=0\n" {
 			t.Errorf("%s: %q, %v", item.id, output, err)
 		}
+	}
+}
+
+func TestPowerShellBlockLoadsFromAnyFolder(t *testing.T) {
+	folder := filepath.Join(t.TempDir(), "José\u2019s & co")
+	if err := os.Mkdir(folder, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	paths := core.AppDataPaths{PowerShellScript: filepath.Join(folder, "prodtag.ps1")}
+	tested := false
+	for _, item := range shells() {
+		executable, err := exec.LookPath(item.executables[0])
+		if err != nil || !item.powerShell {
+			continue
+		}
+		tested = true
+		profile := filepath.Join(t.TempDir(), "profile.ps1")
+		if err := os.WriteFile(profile, []byte(item.block(paths)+"\n'status=ok'\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_ = os.Remove(paths.PowerShellScript)
+		for _, want := range []string{"status=ok", "loaded status=ok"} {
+			output, err := exec.Command(executable, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", profile).CombinedOutput()
+			if got := strings.Join(strings.Fields(string(output)), " "); err != nil || got != want {
+				t.Errorf("%s: %q, %v; want %q", item.id, got, err, want)
+			}
+			if err := os.WriteFile(paths.PowerShellScript, []byte("'loaded'\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if !tested {
+		t.Skip("PowerShell not installed")
 	}
 }
 
